@@ -323,6 +323,14 @@
 .page-strategy .simbasis { display:flex; justify-content:flex-start; margin:-2px 0 3px; }
 .page-strategy .simbasis > label { height:20px; }
 
+/* 「未來報酬」設定組：與上一行同列、在它右側；未來報酬行接在每檔最後，底色同展開的子列 */
+.page-strategy .futset { display:inline-flex; align-items:center; gap:6px; margin-left:18px; height:20px; }
+.page-strategy .futset .addsim { margin-left:0; }
+.page-strategy .futset input.futdate { width:86px; height:20px; font-size:12px; font-family:inherit; background:#0F1620; color:#E6EDF5; border:1px solid #26333F; border-radius:3px; padding:0 4px; box-sizing:border-box; }
+.page-strategy .futset input.futdate.ph { color:#93A4B8; }
+.page-strategy tr.fut > td { background:#131C27; }
+.page-strategy tr.fut td.fl { color:#93A4B8; }
+
 /* ---- 已複製的列：複製成功過的代號，該代號每一列（單一列、父列、子列）整列換色 ---- */
 .page-strategy .cpy.ok { color:#3E8FD8; }
 .page-strategy tbody tr.copied, .page-strategy tr.copied > td { background:#241F38; }

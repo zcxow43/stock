@@ -1735,3 +1735,40 @@
   padding: 0 18px;
   white-space: nowrap;
 }
+
+/* The row directly above the table head: 「加入模擬以 {D} 起…」 on the left, the 「未來報酬」 settings
+   group beside it; wraps when narrow. */
+.st-table-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.st-future-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 28px;
+  padding: 0 18px;
+}
+.st-selectall-item.st-future-switch {
+  display: flex;
+  white-space: nowrap;
+}
+.st-price-threshold-input.st-future-date {
+  width: 118px;
+}
+.st-future-error {
+  font-size: 13px;
+  color: #f09a94;
+}
+
+/* 未來報酬行 — same background as an expanded child row; not clickable, so no pointer and no hover
+   colour. Value colours are the shared .sl-up/.sl-down/.sl-neutral/.sl-muted ones. */
+.sl-table tbody tr.st-future-row td {
+  background: #131c27;
+  cursor: default;
+}
+.st-future-row .st-future-label {
+  color: #93a4b8;
+}

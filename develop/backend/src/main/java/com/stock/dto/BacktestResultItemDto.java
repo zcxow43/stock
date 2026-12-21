@@ -8,7 +8,7 @@ import java.time.LocalDate;
  * fields but `stockId`/`buyDate` are null when the stock could not be backtested — see
  * specs/backend/strategy-backtest.md, "無法回測的標的". The stock still appears in `items` in that
  * case; it is simply excluded from the response-level totals. `buyDate` is returned verbatim from
- * the request; the response never carries a `signalDate` field (specs/backend/strategy-backtest.md,
+ * the request, or is the day `buyOnOrAfter` resolved to (null when there is none); the response never carries a `signalDate` field (specs/backend/strategy-backtest.md,
  * "買進日由請求指定，本端點不推算").
  *
  * <p>`buyPrice` and `sellDate` are always both present or both null: an item that could be bought

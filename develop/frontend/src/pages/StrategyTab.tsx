@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, fetchStocks, importStockUniverse, type StockListItem, type UniverseImportResponse } from '../api/stocks'
 import {
+  backtestFutureReturns,
   backtestStrategies,
   fetchStrategyCatalog,
   scanStrategies,
   type BacktestRequestItem,
   type BacktestResponse,
   type BacktestResultItem,
+  type FutureBacktestResponse,
+  type FutureBacktestResultItem,
   type InstitutionalConsecutiveBuyDetail,
   type InstitutionalNetRatioDetail,
   type InstitutionalStrengthRankDetail,
@@ -51,6 +54,7 @@ type BacktestStatus = 'idle' | 'running' | 'success' | 'error'
 type SortColumn = 'buyPrice' | 'returnPercent' | 'profit'
 type SortDirection = 'desc' | 'asc'
 type SortState = { column: SortColumn; direction: SortDirection }
+const RETURN_DESC: SortState = { column: 'returnPercent', direction: 'desc' }
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -685,6 +689,43 @@ function computeBacktestTotals(result: BacktestResponse, checkedItemKeys: Set<st
   return { includedCount, totalCost, totalProfit, totalReturnPercent, uncountedNoSellDate, uncountedUnchecked }
 }
 
+/** The same three totals taken from the 未來報酬 rows instead: one lot per 檔 however many buy dates
+ * it has, counted when its displayed row's checkbox is checked or 半選. Every count is therefore in
+ * 檔. A stock with no visible 筆 is not on the table and is not counted anywhere
+ * (specs/frontend/strategy.md「未來報酬」的「三個總計」). */
+function computeFutureTotals(
+  rows: UnionRow[],
+  futureByStockId: Map<string, FutureBacktestResultItem>,
+  checkedItemKeys: Set<string>,
+  hiddenItemKeys: Set<string>,
+): BacktestTotals {
+  let totalCost = 0
+  let totalProfit = 0
+  let includedCount = 0
+  let uncountedNoSellDate = 0
+  let uncountedUnchecked = 0
+  for (const row of rows) {
+    const visibleKeys = row.buyDateGroups
+      .map((group) => itemKey(row.stockId, group.buyDate))
+      .filter((key) => !hiddenItemKeys.has(key))
+    if (visibleKeys.length === 0) continue
+    if (!visibleKeys.some((key) => checkedItemKeys.has(key))) {
+      uncountedUnchecked += 1
+      continue
+    }
+    const item = futureByStockId.get(row.stockId)
+    if (item == null || item.cost == null || item.profit == null) {
+      uncountedNoSellDate += 1
+      continue
+    }
+    includedCount += 1
+    totalCost += item.cost
+    totalProfit += item.profit
+  }
+  const totalReturnPercent = includedCount > 0 && totalCost > 0 ? Math.round((totalProfit / totalCost) * 100 * 100) / 100 : null
+  return { includedCount, totalCost, totalProfit, totalReturnPercent, uncountedNoSellDate, uncountedUnchecked }
+}
+
 /** 月統計模式 — one 週段 of one month: the (起始週, 結束週) pair resolved to the two dates the
  * scan request carries (specs/frontend/strategy.md「月統計模式」). */
 interface MonthlySegment {
@@ -870,14 +911,17 @@ function compareBySortDirection(aValue: number | null, bValue: number | null, di
 /** The value a row currently DISPLAYS for a sortable column — a single-buy-date row's own
  * backtest item, or a multi-buy-date parent's cost-weighted aggregate (「一檔多筆的父列以它
  * 畫面上顯示的合計值排序」— never the raw per-child values, which would let the sort order
- * disagree with the number actually on screen). */
+ * disagree with the number actually on screen). With `futureByStockId` given (未來報酬生效中) it is
+ * the stock's 未來報酬 row that ranks it. */
 function rowSortValue(
   row: UnionRow,
   column: SortColumn,
   backtestItemsByKey: Map<string, BacktestResultItem>,
   checkedItemKeys: Set<string>,
   lotSize: number,
+  futureByStockId: Map<string, FutureBacktestResultItem> | null,
 ): number | null {
+  if (futureByStockId) return futureByStockId.get(row.stockId)?.[column] ?? null
   if (row.buyDateGroups.length >= 2) {
     const agg = computeParentAggregate(row.stockId, row.buyDateGroups, backtestItemsByKey, checkedItemKeys, lotSize)
     if (column === 'buyPrice') return agg.avgBuyPrice
@@ -944,25 +988,27 @@ function computeNotAllMatchKeys(rows: UnionRow[], hiddenItemKeys: Set<string>): 
     .filter((key) => !hiddenItemKeys.has(key))
 }
 
-/** 「僅選取報酬率 n% 以上」勾選時一併做的「依報酬率降冪」排序——抽成獨立函式，讓使用者手動
- * 勾選這個框與回測剛完成時第 4 步的預設勾選用的是同一份排序邏輯（specs/frontend/strategy.md
- * 「兩個門檻框改為預設勾選」：不得在回測成功處另外寫一份）。`hiddenItemKeys` 用來過濾父列聚
- * 合時「顯示中」的子列，定義與 `visibleGroups` 一致。 */
-function computeReturnDescSortOrder(
+/** The one row-order computation: header clicks, the 報酬率降冪 that 「僅選取報酬率 n% 以上」 applies
+ * (by hand or as step 4 of the defaults), and the re-rank when 未來報酬 turns on or off all call it.
+ * The sort is stable over `rows`' own default order, which settles ties. `hiddenItemKeys` 用來過濾
+ * 父列聚合時「顯示中」的子列，定義與 `visibleGroups` 一致。 */
+function computeSortOrder(
   rows: UnionRow[],
+  sort: SortState,
   backtestItemsByKey: Map<string, BacktestResultItem>,
   checkedItemKeys: Set<string>,
   lotSize: number,
   hiddenItemKeys: Set<string>,
+  futureByStockId: Map<string, FutureBacktestResultItem> | null,
 ): string[] {
   const visibleGroupsOf = (row: UnionRow) =>
     row.buyDateGroups.filter((group) => !hiddenItemKeys.has(itemKey(row.stockId, group.buyDate)))
   return [...rows]
     .sort((a, b) =>
       compareBySortDirection(
-        rowSortValue({ ...a, buyDateGroups: visibleGroupsOf(a) }, 'returnPercent', backtestItemsByKey, checkedItemKeys, lotSize),
-        rowSortValue({ ...b, buyDateGroups: visibleGroupsOf(b) }, 'returnPercent', backtestItemsByKey, checkedItemKeys, lotSize),
-        'desc',
+        rowSortValue({ ...a, buyDateGroups: visibleGroupsOf(a) }, sort.column, backtestItemsByKey, checkedItemKeys, lotSize, futureByStockId),
+        rowSortValue({ ...b, buyDateGroups: visibleGroupsOf(b) }, sort.column, backtestItemsByKey, checkedItemKeys, lotSize, futureByStockId),
+        sort.direction,
       ),
     )
     .map((row) => row.stockId)
@@ -1214,6 +1260,21 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   const backtestGenerationRef = useRef(0)
   const backtestAbortControllerRef = useRef<AbortController | null>(null)
 
+  // ---------- 未來報酬 ----------
+  // The checkbox switches the whole feature; it and the date survive a rescan, the fetched result
+  // does not (specs/frontend/strategy.md「未來報酬」).
+  const [futureEnabled, setFutureEnabled] = useState(false)
+  const [futureDateInput, setFutureDateInput] = useState('')
+  const [futureResult, setFutureResult] = useState<FutureBacktestResponse | null>(null)
+  const [futureStatus, setFutureStatus] = useState<'idle' | 'running' | 'error'>('idle')
+  // The request whose reply may still land. A newer click or a rescan replaces it, which both
+  // aborts the old request and marks any reply it still delivers as stale.
+  const futureRequestRef = useRef<AbortController | null>(null)
+  /** The 未來報酬 on screen right now (生效中), `null` while switched off or not fetched. */
+  const activeFuture = futureEnabled ? futureResult : null
+  // The `activeFuture` the current row order was ranked by; see the re-rank below.
+  const [rankedFuture, setRankedFuture] = useState<FutureBacktestResponse | null>(null)
+
   // ---------- 月統計 (股票範圍「月統計」— one scan → backtest per segment, strictly one at a
   // time; the result area shows this table instead of the 命中彙總表 whenever `monthlyRows` is set) ----------
   const [monthlyRows, setMonthlyRows] = useState<MonthlyRow[] | null>(null)
@@ -1251,6 +1312,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   // Aborts whatever backtest request is still in flight if this component unmounts —
   // otherwise its `.then`/`.catch` would try to set state on an unmounted component.
   useEffect(() => () => backtestAbortControllerRef.current?.abort(), [])
+  useEffect(() => () => futureRequestRef.current?.abort(), [])
   useEffect(
     () => () => {
       monthlyRunRef.current += 1
@@ -1627,7 +1689,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
    * 酬率 n% 以上」，順序是契約的一部分——見 specs/frontend/strategy.md「納入計算的勾選框」
    * 「兩個門檻框改為預設勾選」）。首次自動回測與「重試回測」成功時都跑這裡、用同一組純函式
    * （`computeIncompleteGroupKeys`／`computeHighPriceGroupKeys`／
-   * `computeUnderReturnThresholdKeys`／`computeReturnDescSortOrder`）算出結果，那組函式正是
+   * `computeUnderReturnThresholdKeys`／`computeSortOrder`）算出結果，那組函式正是
    * 三個批次框自己被點擊時各自呼叫的同一份實作，藉此保證「使用者手動點出來的結果」與「回測
    * 剛完成時的預設結果」永遠算不出兩種答案。
    *
@@ -1674,8 +1736,9 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     setPriceThresholdChecked(priceThresholdCheckedNext)
     setReturnThresholdChecked(true)
     setAllMatchChecked(allMatchNext)
-    setSortState({ column: 'returnPercent', direction: 'desc' })
-    setSortedRowOrder(computeReturnDescSortOrder(rows, itemsByKey, nextChecked, resp.lotSize, hiddenAfterStep3))
+    setSortState(RETURN_DESC)
+    // A new backtest never has 未來報酬 yet (clearBacktestState dropped the previous list's).
+    setSortedRowOrder(computeSortOrder(rows, RETURN_DESC, itemsByKey, nextChecked, resp.lotSize, hiddenAfterStep3, null))
   }
 
   /** Sends `POST /api/strategies/backtest` — called automatically once right after a scan
@@ -1743,6 +1806,10 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     backtestGenerationRef.current += 1
     backtestAbortControllerRef.current?.abort()
     backtestAbortControllerRef.current = null
+    futureRequestRef.current?.abort()
+    futureRequestRef.current = null
+    setFutureResult(null)
+    setFutureStatus('idle')
   }
 
   /** 股票範圍「月統計」的「開始掃描」: lists every segment, then strictly one segment at a time
@@ -2233,6 +2300,8 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     return map
   })()
 
+  const futureByStockId = activeFuture ? new Map(activeFuture.items.map((item) => [item.stockId, item])) : null
+
   // D = the scan response's endDate + 1 day (not the live range input), so changing the end week
   // without rescanning leaves it alone.
   const buyOnOrAfterDate = scanResult ? toIsoDate(shiftDays(parseIsoDate(scanResult.endDate), 1)) : null
@@ -2334,19 +2403,19 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   const renderTotalsTriplet = (totals: BacktestTotals) => (
     <>
       <div className="st-total-item">
-        <span className="st-total-label">總成本（每筆 1 張）</span>
+        <span className="st-total-label">總成本{activeFuture ? '（未來報酬・每檔 1 張）' : '（每筆 1 張）'}</span>
         <span className="st-total-value">
           {totals.includedCount === 0 ? <span className="sl-muted">—</span> : formatAmount(totals.totalCost)}
         </span>
       </div>
       <div className="st-total-item">
-        <span className="st-total-label">總報酬率</span>
+        <span className="st-total-label">總報酬率{activeFuture ? '（未來報酬）' : null}</span>
         <span className={`st-total-value ${signColorClass(totals.totalReturnPercent)}`}>
           {formatPercent2(totals.totalReturnPercent)}
         </span>
       </div>
       <div className="st-total-item">
-        <span className="st-total-label">總收益（每筆 1 張）</span>
+        <span className="st-total-label">總收益{activeFuture ? '（未來報酬・每檔 1 張）' : '（每筆 1 張）'}</span>
         <span className={`st-total-value ${signColorClass(totals.includedCount > 0 ? totals.totalProfit : null)}`}>
           {totals.includedCount === 0 ? '—' : formatAmount(totals.totalProfit)}
         </span>
@@ -2369,7 +2438,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   /** Header click for 買進價／報酬率 — 降冪 → 升冪 → 還原預設排序 循環；switching to the
    * OTHER sortable column always restarts at 降冪 for that column. The row order is
    * snapshotted here, from what's on screen at the moment of the click, into
-   * `sortedRowOrder`; nothing else ever mutates that snapshot, so a later checkbox toggle
+   * `sortedRowOrder`; a later row-checkbox toggle never mutates that snapshot, so it
    * changes what a parent row DISPLAYS without moving it (specs/frontend/strategy.md「排序
    * 後切換勾選，列的位置不動…下一次點表頭時，才依當下顯示的值…重排」). */
   const handleSortClick = (column: SortColumn) => {
@@ -2385,18 +2454,10 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
       setSortedRowOrder(null)
       return
     }
-    const lotSize = backtestResult.lotSize
-    const order = [...unionRows]
-      .sort((a, b) =>
-        compareBySortDirection(
-          rowSortValue({ ...a, buyDateGroups: visibleGroups(a) }, nextState.column, backtestItemsByKey, checkedItemKeys, lotSize),
-          rowSortValue({ ...b, buyDateGroups: visibleGroups(b) }, nextState.column, backtestItemsByKey, checkedItemKeys, lotSize),
-          nextState.direction,
-        ),
-      )
-      .map((row) => row.stockId)
     setSortState(nextState)
-    setSortedRowOrder(order)
+    setSortedRowOrder(
+      computeSortOrder(unionRows, nextState, backtestItemsByKey, checkedItemKeys, backtestResult.lotSize, hiddenItemKeys, futureByStockId),
+    )
   }
 
   // ---------- 「取消全選」勾選框 ----------
@@ -2449,6 +2510,52 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     ...(priceThresholdChecked ? highPriceGroupKeys : []),
     ...(hideIncomplete ? incompleteGroupKeys : []),
   ])
+  // What the three totals show: the 未來報酬 rows while they are on screen, else the normal rows.
+  const shownTotals = futureByStockId
+    ? computeFutureTotals(unionRows, futureByStockId, checkedItemKeys, hiddenItemKeys)
+    : backtestTotals
+
+  // Turning 未來報酬 on or off, or receiving a new one while it is on, re-ranks the rows at once by
+  // the current column and direction. Adjusted during render, so no frame shows the old order.
+  if (rankedFuture !== activeFuture) {
+    setRankedFuture(activeFuture)
+    if (sortState && backtestResult) {
+      setSortedRowOrder(
+        computeSortOrder(unionRows, sortState, backtestItemsByKey, checkedItemKeys, backtestResult.lotSize, hiddenItemKeys, futureByStockId),
+      )
+    }
+  }
+
+  // Compared with the scan response's endDate, not the live range input. ISO dates sort as text.
+  const futureDateTooEarly = futureDateInput !== '' && scanResult !== null && futureDateInput <= scanResult.endDate
+  const futureDisabled = !futureEnabled || futureDateInput === '' || futureDateTooEarly
+
+  /** 「未來報酬」— one item per hit stock, hidden ones included so that unhiding needs no request. */
+  const handleFutureReturns = () => {
+    if (!scanResult || futureDisabled) return
+    futureRequestRef.current?.abort()
+    const controller = new AbortController()
+    futureRequestRef.current = controller
+    setFutureStatus('running')
+    backtestFutureReturns(
+      {
+        endDate: futureDateInput,
+        items: unionRows.map((row) => ({ stockId: row.stockId, buyOnOrAfter: scanResult.endDate })),
+      },
+      controller.signal,
+    )
+      .then((resp) => {
+        if (futureRequestRef.current !== controller) return
+        setFutureResult(resp)
+        setFutureStatus('idle')
+      })
+      .catch(() => {
+        // An aborted request is always one that has been replaced, so it stops here too.
+        if (futureRequestRef.current !== controller) return
+        setFutureStatus('error')
+      })
+  }
+
   const visibleGroups = (row: UnionRow) => row.buyDateGroups.filter((group) => !hiddenItemKeys.has(itemKey(row.stockId, group.buyDate)))
 
   // ---------- 「報酬率 N% 以上加入模擬」 ----------
@@ -2521,8 +2628,10 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
       const lotSize = backtestResult.lotSize
       const updatedChecked = new Set(checkedItemKeys)
       for (const key of underReturnThresholdKeys) updatedChecked.delete(key)
-      setSortState({ column: 'returnPercent', direction: 'desc' })
-      setSortedRowOrder(computeReturnDescSortOrder(unionRows, backtestItemsByKey, updatedChecked, lotSize, hiddenItemKeys))
+      setSortState(RETURN_DESC)
+      setSortedRowOrder(
+        computeSortOrder(unionRows, RETURN_DESC, backtestItemsByKey, updatedChecked, lotSize, hiddenItemKeys, futureByStockId),
+      )
     }
   }
 
@@ -2581,8 +2690,9 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
 
   /** The six 買進日／買進價／賣出日／賣出價／報酬率／收益 cells for one position — shared by
    * a single-buy-date row (parent acting as its own only child) and every expanded child
-   * row, so the null-dash handling and formatting live in exactly one place. */
-  const renderPositionCells = (buyDate: string, item: BacktestResultItem | null) => (
+   * row, so the null-dash handling and formatting live in exactly one place. The 未來報酬 row uses
+   * it too; only there can `buyDate` be null (no traded day in its window). */
+  const renderPositionCells = (buyDate: string | null, item: BacktestResultItem | FutureBacktestResultItem | null) => (
     <>
       {isNarrow ? (
         <>
@@ -2590,7 +2700,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
               賣，不是「日期與價格疊一起」。數值、格式與顏色完全不變，只是換位置。 */}
           <td>
             <div className="st-stacked-cell">
-              <div>{buyDate}</div>
+              <div>{buyDate ?? <span className="sl-muted">—</span>}</div>
               <div>{item?.sellDate ?? <span className="sl-muted">—</span>}</div>
             </div>
           </td>
@@ -2603,7 +2713,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
         </>
       ) : (
         <>
-          <td>{buyDate}</td>
+          <td>{buyDate ?? <span className="sl-muted">—</span>}</td>
           <td className="sl-r">{item?.buyPrice != null ? formatPrice2(item.buyPrice) : <span className="sl-muted">—</span>}</td>
           <td>{item?.sellDate ?? <span className="sl-muted">—</span>}</td>
           <td className="sl-r">{item?.sellPrice != null ? formatPrice2(item.sellPrice) : <span className="sl-muted">—</span>}</td>
@@ -2732,22 +2842,22 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
 
   const renderMergedTable = () => (
     <div className="st-result-block st-union-block" ref={unionBlockRef}>
-      {backtestTotals && floatingTotalsVisible ? (
-        // 總計浮動跟隨 — a separate, position:fixed copy of the SAME `backtestTotals`
+      {shownTotals && floatingTotalsVisible ? (
+        // 總計浮動跟隨 — a separate, position:fixed copy of the SAME `shownTotals`
         // object (via the shared `renderTotalsTriplet`, never a second computation),
         // right-aligned to this panel's own right edge. Only the three totals float —
         // the title, both batch checkboxes, and the 「未計入」notes never leave their
         // in-flow position (they simply aren't part of this block).
         <div className="st-floating-totals" style={{ right: `${floatingRightOffset}px` }}>
-          {renderTotalsTriplet(backtestTotals)}
+          {renderTotalsTriplet(shownTotals)}
         </div>
       ) : null}
       <div className="st-union-header">
         <h3 className="st-result-title">命中彙總 — 共 {unionRows.length} 檔</h3>
-        {backtestTotals ? (
+        {shownTotals ? (
           <div className="st-backtest-totals">
             <div className="st-totals-anchor" ref={totalsAnchorRef}>
-              {renderTotalsTriplet(backtestTotals)}
+              {renderTotalsTriplet(shownTotals)}
             </div>
           </div>
         ) : null}
@@ -2880,7 +2990,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
           </div>
         ) : null}
       </div>
-      {backtestTotals ? (
+      {shownTotals ? (
         <div className="st-uncounted-notes">
           {/* 收益與報酬率必須讓使用者知道已扣交易成本 — fixed position directly under the
               three totals, above the 「未計入」/「已隱藏」lines, never floating (it isn't
@@ -2892,32 +3002,65 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
               收益已扣手續費 {backtestResult.feeRatePercent}%（買賣各一次）與證交稅 {backtestResult.taxRatePercent}%
             </p>
           ) : null}
-          {backtestTotals.includedCount === 0 ? (
+          {shownTotals.includedCount === 0 ? (
             <p className="st-uncounted-note">
-              {backtestResult?.totalReturnPercent === null ? '沒有可回測的標的' : '未勾選任何標的'}
+              {(activeFuture ?? backtestResult)?.totalReturnPercent === null || (activeFuture && shownTotals.uncountedNoSellDate > 0)
+                ? '沒有可回測的標的'
+                : '未勾選任何標的'}
             </p>
           ) : null}
-          {backtestTotals.uncountedNoSellDate > 0 ? (
-            <p className="st-uncounted-note">另 {backtestTotals.uncountedNoSellDate} 筆尚無可賣出交易日，未計入</p>
+          {shownTotals.uncountedNoSellDate > 0 ? (
+            <p className="st-uncounted-note">
+              另 {shownTotals.uncountedNoSellDate} {activeFuture ? '檔沒有未來報酬' : '筆尚無可賣出交易日'}，未計入
+            </p>
           ) : null}
-          {backtestTotals.uncountedUnchecked > 0 ? (
-            <p className="st-uncounted-note">另 {backtestTotals.uncountedUnchecked} 筆未勾選，未計入</p>
+          {shownTotals.uncountedUnchecked > 0 ? (
+            <p className="st-uncounted-note">
+              另 {shownTotals.uncountedUnchecked} {activeFuture ? '檔' : '筆'}未勾選，未計入
+            </p>
           ) : null}
           {hiddenItemKeys.size > 0 ? <p className="st-uncounted-note">另 {hiddenItemKeys.size} 筆已隱藏</p> : null}
         </div>
       ) : null}
       {backtestTotals && buyOnOrAfterDate ? (
-        <label className="st-selectall-item st-buy-on-or-after-item">
-          <input
-            type="checkbox"
-            className="st-row-checkbox"
-            checked={buyOnOrAfterChecked}
-            disabled={bulkAdding}
-            onChange={(e) => setBuyOnOrAfterChecked(e.target.checked)}
-            aria-label="加入模擬以隔日起第一個交易日開盤買進"
-          />
-          <span className="st-total-label">加入模擬以 {buyOnOrAfterDate} 起第一個交易日開盤買進</span>
-        </label>
+        <div className="st-table-controls">
+          <label className="st-selectall-item st-buy-on-or-after-item">
+            <input
+              type="checkbox"
+              className="st-row-checkbox"
+              checked={buyOnOrAfterChecked}
+              disabled={bulkAdding}
+              onChange={(e) => setBuyOnOrAfterChecked(e.target.checked)}
+              aria-label="加入模擬以隔日起第一個交易日開盤買進"
+            />
+            <span className="st-total-label">加入模擬以 {buyOnOrAfterDate} 起第一個交易日開盤買進</span>
+          </label>
+          <div className="st-future-controls">
+            <label className="st-selectall-item st-future-switch">
+              <input
+                type="checkbox"
+                className="st-row-checkbox"
+                checked={futureEnabled}
+                onChange={(e) => setFutureEnabled(e.target.checked)}
+                aria-label="啟用未來報酬"
+              />
+              <span className="st-total-label">啟用未來報酬</span>
+            </label>
+            <input
+              type="date"
+              className="st-price-threshold-input st-future-date"
+              value={futureDateInput}
+              onChange={(e) => setFutureDateInput(e.target.value)}
+              aria-label="未來報酬日"
+            />
+            <button type="button" className="sl-btn sl-btn-sm st-bulk-add-btn" disabled={futureDisabled} onClick={handleFutureReturns}>
+              未來報酬
+            </button>
+            {futureDateTooEarly ? <span className="st-future-error">未來報酬日需晚於 {scanResult?.endDate}</span> : null}
+            {futureEnabled && futureStatus === 'running' ? <span className="st-backtest-hint">未來報酬計算中…</span> : null}
+            {futureEnabled && futureStatus === 'error' ? <span className="st-future-error">未來報酬計算失敗，請稍後再試</span> : null}
+          </div>
+        </div>
       ) : null}
       {unionRows.length === 0 ? (
         <div className="st-result-zero">
@@ -3128,7 +3271,22 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
                 </tr>
               )
 
-              if (!isExpanded) return [parentRow]
+              // 未來報酬行 — one per 檔, always last under it whether collapsed or expanded. It stands
+              // for no 筆, so it has no controls and a click on it does nothing.
+              const futureItem = futureByStockId?.get(row.stockId) ?? null
+              const futureRows = futureByStockId
+                ? [
+                    <tr key={`${row.stockId}::future`} className="st-future-row">
+                      <td className="st-expand-col"></td>
+                      <td className="st-checkbox-col"></td>
+                      <td className="st-future-label">未來報酬</td>
+                      <td></td>
+                      {renderPositionCells(futureItem?.buyDate ?? null, futureItem)}
+                    </tr>,
+                  ]
+                : []
+
+              if (!isExpanded) return [parentRow, ...futureRows]
 
               // 展開中的子列依同一欄、同一方向排序，「—」同樣視為最小值、值相同依買進日由
               // 新到舊；還原預設排序（sortState === null）時就是 `groups` 自己已經有的
@@ -3183,7 +3341,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
                 )
               })
 
-              return [parentRow, ...childRows]
+              return [parentRow, ...childRows, ...futureRows]
             })}
           </tbody>
         </table>

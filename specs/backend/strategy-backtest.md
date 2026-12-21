@@ -1,7 +1,7 @@
 ---
 status: done
 title: "策略命中回測 API"
-requirement: "策略掃描結果回測：以每一筆命中的進場日（`buyDate`，由掃描回報＝確認完成日之後的下一個交易日；上漲支撐為 D+confirmBars+1，其餘十個型態為訊號日的下一個交易日）**開盤**買進，其後至今日之間以最高開盤價賣出，收益與報酬率扣除買賣手續費（0.1425%，不打折、無最低）與證交稅（0.3%，賣出時），逐筆回報買進日／買進價／賣出日／賣出價／成本／報酬率／收益，加上彙總總報酬率與總收益。一檔股票每有一個相異買進日就是獨立的一筆（各 1 張、各自計入彙總），同一買進日不得重複送出；賣出窗口內沒有任何可賣出的交易日時（買進日就是該檔最新一個交易日），不再是無法回測，改以該檔最後一個交易日（此時即買進日）的開盤價作為賣出價、該日為賣出日，照常扣費稅並計入彙總（2026-10-11，使用者原文「賣出日若沒有回檔, 應以最後一天開盤價作為賣出價」）；賣出窗口的迄日由請求的 `endDate`（掃描區間的迄日）決定、省略時為今日，賣出日因此不晚於該檔在掃描區間內的最後一個交易日，買進日晚於 `endDate` 的筆無法回測（2026-10-13，使用者原文「開始掃描後的賣出日, 範圍必須遵守周間的最後一個交易日」「像是這個最多就是 9/20 日」）"
+requirement: "策略掃描結果回測：以每一筆命中的進場日（`buyDate`，由掃描回報＝確認完成日之後的下一個交易日；上漲支撐為 D+confirmBars+1，其餘十個型態為訊號日的下一個交易日）**開盤**買進，其後至今日之間以最高開盤價賣出，收益與報酬率扣除買賣手續費（0.1425%，不打折、無最低）與證交稅（0.3%，賣出時），逐筆回報買進日／買進價／賣出日／賣出價／成本／報酬率／收益，加上彙總總報酬率與總收益。一檔股票每有一個相異買進日就是獨立的一筆（各 1 張、各自計入彙總），同一買進日不得重複送出；賣出窗口內沒有任何可賣出的交易日時（買進日就是該檔最新一個交易日），不再是無法回測，改以該檔最後一個交易日（此時即買進日）的開盤價作為賣出價、該日為賣出日，照常扣費稅並計入彙總（2026-10-11，使用者原文「賣出日若沒有回檔, 應以最後一天開盤價作為賣出價」）；賣出窗口的迄日由請求的 `endDate`（掃描區間的迄日）決定、省略時為今日，賣出日因此不晚於該檔在掃描區間內的最後一個交易日，買進日晚於 `endDate` 的筆無法回測（2026-10-13，使用者原文「開始掃描後的賣出日, 範圍必須遵守周間的最後一個交易日」「像是這個最多就是 9/20 日」）；一筆的買進日可改以 `buyOnOrAfter` 指定（與 `buyDate` 二擇一），由後端取該檔在該日（含）以後、窗口迄日以前第一個開盤價大於 0 的交易日（2026-12-21，使用者要求命中彙總的「未來報酬」：買進日自區間最後一天起算、賣出日不晚於指定的未來報酬日）"
 depends_on: [strategy-scan, stock-price-ingestion]
 ---
 
@@ -19,11 +19,11 @@ depends_on: [strategy-scan, stock-price-ingestion]
 
 ### 回測規則
 
-一筆回測，由「買進日」（請求中該筆的 `buyDate`）與「窗口迄日」（請求的 `endDate`，見「賣出窗口的迄日」）兩個日期決定，全程只讀該檔的 `stock_daily_price`：
+一筆回測，由「買進日」（請求中該筆的 `buyDate`，或由該筆的 `buyOnOrAfter` 查出，見「以某日（含）以後的第一個交易日買進」）與「窗口迄日」（請求的 `endDate`，見「賣出窗口的迄日」）兩個日期決定，全程只讀該檔的 `stock_daily_price`：
 
 | 項目 | 規則 |
 |---|---|
-| 買進日 | 請求中該筆的 `buyDate`——掃描回報的進場日＝確認完成日之後的下一個交易日（上漲支撐為 D+`confirmBars`+1，其餘十一個型態為訊號日的下一個交易日，見 `specs/backend/strategy-scan.md`） |
+| 買進日 | 請求中該筆的 `buyDate`——掃描回報的進場日＝確認完成日之後的下一個交易日（上漲支撐為 D+`confirmBars`+1，其餘十一個型態為訊號日的下一個交易日，見 `specs/backend/strategy-scan.md`）；該筆帶 `buyOnOrAfter` 時，為該檔在 `buyOnOrAfter`（含）以後、窗口迄日（含）以前第一個開盤價大於 `0` 的交易日 |
 | 買進價 | 買進日的**開盤價** |
 | 賣出窗口 | 買進日的**次一交易日**起，至**窗口迄日**為止（含窗口迄日） |
 | 賣出價 | 賣出窗口內**最高的開盤價**；窗口內沒有任何可賣出的交易日時，為該檔**最後一個交易日的開盤價**（見「窗口為空時的退路」） |
@@ -36,11 +36,22 @@ depends_on: [strategy-scan, stock-price-ingestion]
 
 #### 買進日由請求指定，本端點不推算
 
-請求與回應的每一筆都以 `buyDate` 表示買進日。**本端點不知道任何型態，也不推算進場日**——哪一天才是某個型態可以買進的日子，是型態定義的一部分，由 `specs/backend/strategy-scan.md` 在每筆命中上回報為 `buyDate`，呼叫端原樣送來。若由本端點依策略推算，就等於在掃描之外再寫一份型態規則，兩份遲早會對不起來。
+回應的每一筆都以 `buyDate` 表示買進日；請求的每一筆以 `buyDate` 或 `buyOnOrAfter` 指定它。**本端點不知道任何型態，也不推算進場日**——哪一天才是某個型態可以買進的日子，是型態定義的一部分，由 `specs/backend/strategy-scan.md` 在每筆命中上回報為 `buyDate`，呼叫端原樣送來。若由本端點依策略推算，就等於在掃描之外再寫一份型態規則，兩份遲早會對不起來。
 
 請求與回應**不含 `signalDate`**：訊號日是畫面上「命中策略與訊號日」的顯示資訊，不參與任何回測計算。十三個型態的訊號日與買進日都刻意不同（買進日是確認完成日之後的下一個交易日）；若回測仍以訊號日為錨，就會在型態還沒確認成立、或在當下根本無法成交的時點買進。
 
 賣出日則是算出來的、無法由請求推得，所以 `sellDate` 必須是一個獨立欄位。
+
+#### 以某日（含）以後的第一個交易日買進（`buyOnOrAfter`）
+
+一筆可以帶 `buyOnOrAfter` 取代 `buyDate`。這是給策略分頁的「未來報酬」用的（見 `specs/frontend/strategy.md` 的「未來報酬」）：呼叫端只知道「掃描區間的最後一天」這個日曆日，不知道該檔哪一天有開盤價，前端也不自行推算交易日。規則與 `specs/backend/simulated-trade.md` 的 `buyOnOrAfter` 相同，差別只在上界是窗口迄日：
+
+- **買進日**＝該檔在 `stock_daily_price` 中 `buyOnOrAfter <= trade_date <= 窗口迄日` 且 `open_price > 0` 的**最小** `trade_date`。`buyOnOrAfter` 當天就有開盤價時，買進日就是那一天。以**該檔**的行情為準：該檔停牌的日子沒有列、沒有成交的日子開盤價為 `0`，兩者都跳過。
+- **買進日查出之後，其餘規則完全相同**：以那一天的開盤價買進，賣出窗口為其次一交易日起至窗口迄日（含），取最高開盤價第一次出現的日子；窗口為空時走退路；費稅、成本、收益、報酬率與彙總皆不變。
+- **區間內沒有這樣的交易日時，該筆無法回測**（見「無法回測的標的」情形 4），不是錯誤。`buyOnOrAfter` 晚於今日或晚於 `endDate` 都落在這個情形，不另外擋下。
+- **`buyOnOrAfter` 與 `buyDate` 二擇一**：同一筆兩者都帶、或 `buyOnOrAfter` 不是合法的 `YYYY-MM-DD`，回 `400 INVALID_BUY_ON_OR_AFTER`。兩者都沒帶時為 `400 INVALID_BUY_DATE`。空字串視為沒帶。
+- **同一份請求可以混用兩種筆**，各筆獨立計算。`(stockId, buyDate)` 不得重複的規則以**查出後**的買進日判斷：兩筆落在同一檔的同一個買進日時回 `400 DUPLICATE_BACKTEST_ITEM`，`duplicatedItems` 為查出後的 `buyDate`。
+- **不增加價格查詢次數**：買進日從同一次批次查詢取回的列中找出（見「效能」）。
 
 #### 買進價為什麼是開盤價
 
@@ -134,13 +145,14 @@ depends_on: [strategy-scan, stock-price-ingestion]
 
 ### 無法回測的標的
 
-三種情形下該筆無法產生回測結果，三者都是**買不進去**：
+四種情形下該筆無法產生回測結果，四者都是**買不進去**：
 
 1. **買進日當天在 `stock_daily_price` 沒有該檔的列**。這在正常流程下不該發生（進場日本來就是從這張表算出來的），但行情資料可能在掃描之後被改動，因此必須處理而不是假設它不會發生。
 2. **買進日當天的開盤價為 `0`**——該日該檔實際沒有成交，行情以 `0` 記錄（見下方「價格為 `0` 的日子不是行情」）。買不進去，且報酬率的分母為 `0`、算不出來。
 3. **買進日晚於窗口迄日**——進場日落在掃描區間之後，窗口結束之前沒有買進的時點（見「賣出窗口的迄日」）。
+4. **該筆帶 `buyOnOrAfter`，而該檔在 `buyOnOrAfter` 至窗口迄日之間（兩端皆含）沒有任何開盤價大於 `0` 的交易日**。
 
-三種情形一律：`buyPrice`／`sellDate`／`sellPrice`／`buyFee`／`sellFee`／`sellTax`／`cost`／`returnPercent`／`profit` **皆為 `null`**，該筆**照常出現在回應的 `items` 中**，但**完全不計入總成本與總收益**。
+四種情形一律：`buyPrice`／`sellDate`／`sellPrice`／`buyFee`／`sellFee`／`sellTax`／`cost`／`returnPercent`／`profit` **皆為 `null`**（情形 4 的 `buyDate` 也為 `null`，因為沒有查出買進日），該筆**照常出現在回應的 `items` 中**，但**完全不計入總成本與總收益**。
 
 **買得進去的筆一律有回測結果。** 買進日不晚於窗口迄日、且其後至窗口迄日沒有任何可賣出的交易日**不是**無法回測，而是依「窗口為空時的退路」以買進日的開盤價賣出。因此 `buyPrice` 與 `sellDate` 永遠同時有值或同時為 `null`。
 
@@ -156,7 +168,7 @@ depends_on: [strategy-scan, stock-price-ingestion]
 
 **不得從彙總裡悄悄漏掉這些標的。** 呼叫端要能看出「這 12 檔裡有 2 檔沒算進去」，否則總報酬率會看起來像是全部 12 檔的成績。這與「不得因為資料不足就把標的從結果中拿掉」是同一條原則（見 `specs/backend/strategy-scan.md` 的 `insufficientData`）。
 
-**不得對這三種情形回傳錯誤。** 一份 100 檔的清單裡有 1 檔補不出價格，不構成整次回測失敗的理由。
+**不得對這四種情形回傳錯誤。** 一份 100 檔的清單裡有 1 檔補不出價格，不構成整次回測失敗的理由。
 
 ### 已知限制，必須寫在文件上
 
@@ -198,7 +210,8 @@ Request：
 | `endDate` | date | 否 | 賣出窗口的迄日＝造成這份清單的那次掃描的 `endDate` 原值，台北日曆日，不必是交易日。省略或晚於今日時，窗口迄日為今日（見「賣出窗口的迄日」） |
 | `items` | array | 是 | 至少一筆，上限 **20000 筆**（計的是**筆數**不是檔數，見下方「上限為什麼不是 200」） |
 | `items[].stockId` | string | 是 | 股票代號；**同一代號可出現多次**，只要買進日不同 |
-| `items[].buyDate` | date | 是 | 該筆的買進日＝掃描回報的進場日，台北日曆日，不得晚於今日 |
+| `items[].buyDate` | date | 與 `buyOnOrAfter` 二擇一 | 該筆的買進日＝掃描回報的進場日，台北日曆日，不得晚於今日 |
+| `items[].buyOnOrAfter` | date | 與 `buyDate` 二擇一 | 買進日為該檔在此日（含）以後、窗口迄日（含）以前第一個開盤價大於 `0` 的交易日（見「以某日（含）以後的第一個交易日買進」）；可以不是交易日，也可以晚於今日 |
 | — | — | — | `(stockId, buyDate)` 這個**組合**不得重複出現（見下方「一筆＝一個買進日」） |
 
 #### 上限為什麼不是 200
@@ -301,7 +314,7 @@ Response `200`：
 | `totalProfit` | number | 可回測標的的收益總和；無可回測標的時為 `0` |
 | `totalReturnPercent` | number \| null | 總收益 ÷ 總成本 × 100；**無可回測標的時為 `null`** |
 | `backtestedCount` | int | 實際計入彙總的**筆數**，即 `sellDate` 非 `null` 的筆數。它與 `items` 長度的差就是無法回測的筆數 |
-| `items[].buyDate` | date | 該筆的買進日，原樣帶回請求中的 `buyDate`；回應不含 `signalDate` |
+| `items[].buyDate` | date \| null | 該筆的買進日：請求帶 `buyDate` 時原樣帶回；帶 `buyOnOrAfter` 時為查出的買進日，查無時為 `null`。回應不含 `signalDate`，也不含 `buyOnOrAfter` |
 | `items[].buyPrice` | number \| null | 買進日開盤價，即**買進價**；買進日無該檔資料、開盤價為 `0`、或買進日晚於窗口迄日時為 `null` |
 | `items[].sellDate` | date \| null | 最高開盤價第一次出現的交易日，不晚於 `asOfDate`；賣出窗口為空時等於 `buyDate`（見「窗口為空時的退路」）；無法回測時為 `null` |
 | `items[].sellPrice` | number \| null | 賣出窗口內的最高開盤價；賣出窗口為空時等於 `buyPrice`；無法回測時為 `null` |
@@ -322,21 +335,23 @@ Response `200`：
 | `items` 超過 20000 筆 | `400` | `{"code":"TOO_MANY_STOCKS"}` |
 | `items` 含 `stock` 表中不存在的代號 | `400` | `{"code":"UNKNOWN_STOCK_ID","unknownIds":["9999"]}` |
 | 同一 `(stockId, buyDate)` 組合出現一次以上 | `400` | `{"code":"DUPLICATE_BACKTEST_ITEM","duplicatedItems":[{"stockId":"2330","buyDate":"2026-08-27"}]}` |
-| 任一 `buyDate` 缺漏或晚於今日 | `400` | `{"code":"INVALID_BUY_DATE","stockId":"2330"}` |
+| 任一筆 `buyDate` 與 `buyOnOrAfter` 皆缺漏，或 `buyDate` 晚於今日 | `400` | `{"code":"INVALID_BUY_DATE","stockId":"2330"}` |
+| 任一筆的 `buyOnOrAfter` 格式不合法，或與 `buyDate` 同時帶 | `400` | `{"code":"INVALID_BUY_ON_OR_AFTER","buyOnOrAfter":"abc"}`（原字串） |
 
-`TOO_MANY_STOCKS` 與 `UNKNOWN_STOCK_ID` 沿用 `specs/backend/strategy-scan.md` 已定的同名錯誤碼與同樣的回應形狀——同一個畫面上的兩支端點對同一種錯誤用兩套代碼，只會讓前端寫兩份處理。**沿用的是錯誤碼，不是門檻值**：掃描的 `stockIds` 上限 200 與本端點的 `items` 上限 20000 綁的是兩種不同的東西，理由見下。
+`INVALID_BUY_ON_OR_AFTER` 沿用 `specs/backend/simulated-trade.md` 的同名錯誤碼與回應形狀。`TOO_MANY_STOCKS` 與 `UNKNOWN_STOCK_ID` 沿用 `specs/backend/strategy-scan.md` 已定的同名錯誤碼與同樣的回應形狀——同一個畫面上的兩支端點對同一種錯誤用兩套代碼，只會讓前端寫兩份處理。**沿用的是錯誤碼，不是門檻值**：掃描的 `stockIds` 上限 200 與本端點的 `items` 上限 20000 綁的是兩種不同的東西，理由見下。
 
 ### 服務流程
 
-1. 驗證請求（上表五項）。任一項不過即回 `400`，不做任何查詢。
+1. 驗證請求（上表六項）。任一項不過即回 `400`，不查詢任何價格；唯一的例外是帶 `buyOnOrAfter` 的筆的重複判斷，在第 4 步查出買進日之後才做。
 2. 取窗口迄日為 `asOfDate`：請求的 `endDate`；`endDate` 省略或晚於今日（台北日曆日）時為今日。
-3. 以整份標的清單為條件，批次取得所需價格：各筆買進日的 `open_price`，以及各筆 `(買進日, asOfDate]` 區間內的 `open_price` 與其 `trade_date`。
-4. 逐筆計算（一筆＝一個 `(stockId, buyDate)`，同一檔的多筆各自獨立計算，彼此不影響）：
-   - 買進日晚於 `asOfDate`，或買進日無開盤價（或開盤價為 `0`） → `buyPrice` 為 `null`，該筆其餘欄位皆 `null`，不計入彙總。
+3. 以整份標的清單為條件，批次取得所需價格：各筆買進日（或 `buyOnOrAfter`）起至 `asOfDate` 的 `open_price` 與其 `trade_date`。
+4. 帶 `buyOnOrAfter` 的筆，從上述列中取該檔 `trade_date >= buyOnOrAfter` 且 `open_price > 0` 的第一列為買進日；查無則該筆無法回測。查出後若有兩筆的 `(stockId, 買進日)` 相同，回 `400 DUPLICATE_BACKTEST_ITEM`。
+5. 逐筆計算（一筆＝一個 `(stockId, buyDate)`，同一檔的多筆各自獨立計算，彼此不影響）：
+   - 沒有查出買進日、買進日晚於 `asOfDate`，或買進日無開盤價（或開盤價為 `0`） → `buyPrice` 為 `null`，該筆其餘欄位皆 `null`，不計入彙總。
    - 賣出窗口內有開盤價大於 `0` 的列 → 取其中 `open_price` 的最大值為 `sellPrice`，其**最早**出現的 `trade_date` 為 `sellDate`。
    - 賣出窗口內沒有任何開盤價大於 `0` 的列（無列，或全為 `0`） → 退路：`sellDate` 為買進日、`sellPrice` 為 `buyPrice`。
    - 後兩種情形皆依「回測規則」與「交易成本」算出 `buyFee`／`cost`／`sellFee`／`sellTax`／`returnPercent`／`profit`，計入彙總。退路不需要任何額外查詢——買進日那一列本來就在第 3 步取得的資料裡。
-5. 彙總 `totalCost` / `totalProfit` / `totalReturnPercent` / `backtestedCount`，依請求順序組出 `items`。
+6. 彙總 `totalCost` / `totalProfit` / `totalReturnPercent` / `backtestedCount`，依請求順序組出 `items`。
 
 **本端點不寫入任何資料表**，也不建立任何 `stock_sync_progress` 列——它是同步的純讀取運算，沒有進度可追蹤，也沒有併發鎖需要持有。
 
@@ -345,6 +360,7 @@ Response `200`：
 | 用途 | 來源 |
 |---|---|
 | 買進價 | `stock_daily_price.open_price`，`stock_id` = 該檔、`trade_date` = 買進日 |
+| 買進日（該筆帶 `buyOnOrAfter` 時） | 該檔 `trade_date` 介於 `buyOnOrAfter` 與 `asOfDate` 之間、`open_price > 0` 的最小 `trade_date` |
 | 賣出價候選 | `stock_daily_price.open_price`，`stock_id` = 該檔、`trade_date` 介於買進日之後與 `asOfDate` 之間 |
 | 賣出日 | 上述最大 `open_price` 所在列的 `trade_date`，同值取最早；無任何候選時為買進日，賣出價即買進價 |
 | 代號存在性 | `stock`（見 `specs/dba/stock.md`）；**不篩 `is_active`**，已下市股票照常可回測，與掃描允許指定已下市股票一致 |
@@ -399,6 +415,21 @@ Response `200`：
 - [x] 買進日晚於 `endDate`（`2305`／`2026-09-21`，`endDate: "2026-09-20"`）時該筆無法回測：`buyPrice`／`sellDate`／`sellPrice`／`buyFee`／`sellFee`／`sellTax`／`cost`／`returnPercent`／`profit` 皆為 `null`，回應為 `200`，該筆留在 `items`，不計入 `totalCost`／`totalProfit`／`backtestedCount`
 - [x] 窗口內最高開盤價低於買進價時不改走退路：以一筆真實資料驗證 `sellDate` 晚於 `buyDate` 且不晚於 `endDate`，`sellPrice` 低於 `buyPrice`，`returnPercent` 為負
 - [x] 一次請求混合上述三種情形（一般、退路、買進日晚於 `endDate`）時，`backtestedCount` 等於前兩種的筆數，`items` 順序與請求一致
+
+### 以某日（含）以後的第一個交易日買進（`buyOnOrAfter`）
+- [x] 送 `{"endDate":"<較晚的過去日期>","items":[{"stockId":"2330","buyOnOrAfter":"<某個週日>"}]}` 回 `200`，`buyDate` 等於以 SQL `SELECT MIN(trade_date) FROM stock_daily_price WHERE stock_id='2330' AND trade_date >= '<該週日>' AND trade_date <= '<endDate>' AND open_price > 0` 查出的日子，`buyPrice` 等於那一天的 `open_price`
+- [x] 同一請求的 `sellPrice` 等於 SQL 查出的 `(buyDate, endDate]` 內最大 `open_price`，`sellDate` 為它最早出現的 `trade_date`；`endDate` 當天的開盤價最高時 `sellDate` 等於 `endDate`（迄日含在窗口內）
+- [x] `buyOnOrAfter` 本身是該檔有開盤價的交易日時，`buyDate` 等於 `buyOnOrAfter`
+- [x] 至少兩檔的 `buyFee`／`sellFee`／`sellTax`／`cost`／`profit`／`returnPercent` 等於依「交易成本」由 SQL 價格獨立算出的值
+- [x] 同一檔以 `buyOnOrAfter` 查出的買進日改用 `buyDate` 送出，兩份回應逐位元組相同
+- [x] `buyOnOrAfter` 起第一個交易日該檔開盤價為 `0` 時，`buyDate` 為其後第一個開盤價大於 `0` 的日子；以資料庫中既有的列驗證，不新增或修改列
+- [x] `buyOnOrAfter` 查出的買進日就是該檔在窗口迄日當天或之前最後一個交易日時走退路：`sellDate` 等於 `buyDate`、`sellPrice` 等於 `buyPrice`
+- [x] `buyOnOrAfter` 晚於今日、或晚於 `endDate` → `200`，該筆除 `stockId` 外的欄位皆 `null`，不計入彙總
+- [x] `endDate` 晚於今日時 `asOfDate` 為今日，結果與 `endDate` 為今日時相同
+- [x] `buyOnOrAfter` 為 `"abc"`、或與 `buyDate` 同時帶 → `400 INVALID_BUY_ON_OR_AFTER`，`buyOnOrAfter` 為原字串；兩者皆未帶 → `400 INVALID_BUY_DATE`
+- [x] 同一檔的兩筆查出同一個買進日（兩個不同的 `buyOnOrAfter`，或一筆 `buyDate` 一筆 `buyOnOrAfter`）→ `400 DUPLICATE_BACKTEST_ITEM`，`duplicatedItems` 為查出後的 `(stockId, buyDate)`
+- [x] 只帶 `buyDate` 的既有請求（含 `400` 各情形）與改動前的程式回應逐位元組相同
+- [x] 帶 `buyOnOrAfter` 的多檔請求仍只發出一次價格查詢
 
 ### 彙總
 - [x] `totalCost` 等於各可回測筆 `cost`（含買進手續費）的總和
@@ -737,3 +768,12 @@ Response `200`：
 - Self-review: `request` 為 `null` 時 `validate` 先丟出 `NoBacktestItemsException`，讀取 `request.getEndDate()` 之前 `request` 必不為 `null`；全部買進日都晚於 `asOfDate` 時批次查詢的起日晚於迄日，回傳空集合，各筆皆無法回測。由 `/code` worker 直接實作與驗證，未另派 `backend` agent（子 agent 的工作目錄是主 checkout，不是本 worktree）。
 
 - Left unchecked: none.
+
+### Increment 9 — 2026-12-21
+`items[]` 可用 `buyOnOrAfter` 取代 `buyDate`，13 項驗收全數勾選。對真實資料庫啟動後端（8081）驗證，未新增或修改任何資料列。
+- 改動：`BacktestItemRequestDto`（`buyOnOrAfter`）、`StrategyBacktestService`（驗證、由同一次批次價格查詢取得買進日、查出後再判斷重複）、`InvalidBuyOnOrAfterException`／`BacktestResultItemDto`（註解與訊息）。
+- 與 SQL 比對（`endDate=2026-12-11`、`buyOnOrAfter=2026-11-15` 週日）：2330 買 2026-11-16 @2340、賣 2026-12-02 @2340、手續費 3334／3334、證交稅 7020、成本 2343334、−0.58%、−13688；2317 238→230、−3.93%、−9356；2002 18.55→18.15、−2.72%、−505；2603 257→270、4.45%、11440；彙總 2857615／−12109／−0.42%。
+- 迄日含在窗口內：1210 賣出日 2026-12-11＝`endDate`。起算日即交易日：2026-11-13 → 2026-11-13。開盤價為 0：1538 起算 2026-09-04 → 買進日 2026-09-07 @9.00。退路：`endDate=2026-11-16` → 賣出日＝買進日 2026-11-16、−0.58%。晚於今日或 `endDate` → `200`、欄位皆 `null`。`endDate=2027-01-31` 與今日的回應相同，`asOfDate=2026-12-21`。
+- 錯誤：`"abc"`、兩者同時帶 → `INVALID_BUY_ON_OR_AFTER`；皆未帶 → `INVALID_BUY_DATE`；查出同一買進日 → `DUPLICATE_BACKTEST_ITEM`。
+- 改用 `buyDate` 送出查出的買進日，回應逐位元組相同；10 種既有請求與 8080 上改動前的程式回應逐位元組相同；3 檔請求的 mapper 日誌只有 1 次價格查詢。
+- `mvn -DskipTests package` 通過。未寫、未跑任何測試。由 worker 直接實作，未另派 `backend` 子代理。

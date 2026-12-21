@@ -8,6 +8,7 @@ import com.stock.dto.BacktestResponseDto;
 import com.stock.dto.BacktestResultItemDto;
 import com.stock.exception.DuplicateBacktestItemException;
 import com.stock.exception.InvalidBuyDateException;
+import com.stock.exception.InvalidBuyOnOrAfterException;
 import com.stock.exception.NoBacktestItemsException;
 import com.stock.exception.TooManyStocksException;
 import com.stock.exception.UnknownStockIdException;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -40,7 +42,9 @@ import java.util.Set;
  * confirmation-complete D+2 for RISING_SUPPORT, the signal date itself for every other pattern;
  * see specs/backend/strategy-scan.md) and is never recomputed or guessed here (specs/backend/
  * strategy-backtest.md, "買進日由請求指定，本端點不推算"). This endpoint does not accept or depend on
- * any strategy code or signal date.
+ * any strategy code or signal date. An item may instead carry `buyOnOrAfter`: its buy day is then
+ * looked up from the stock's own prices ("以某日（含）以後的第一個交易日買進") and every later rule is
+ * the same.
  */
 @Service
 public class StrategyBacktestService {
@@ -73,7 +77,8 @@ public class StrategyBacktestService {
     }
 
     public BacktestResponseDto backtest(BacktestRequestDto request) {
-        List<BacktestItemRequestDto> items = validate(request == null ? null : request.getItems());
+        List<BacktestItemRequestDto> items = request == null ? null : request.getItems();
+        List<BuyAnchor> anchors = validate(items);
 
         // The sell window's last day: the scan range's endDate the caller sent, or today when it
         // is omitted or later than today (specs/backend/strategy-backtest.md, "賣出窗口的迄日").
@@ -84,8 +89,8 @@ public class StrategyBacktestService {
         LocalDate today = LocalDate.now(TAIPEI);
         LocalDate endDate = request.getEndDate();
         LocalDate asOfDate = endDate == null || endDate.isAfter(today) ? today : endDate;
-        LocalDate minBuyDate = items.stream()
-                .map(BacktestItemRequestDto::getBuyDate)
+        LocalDate minBuyDate = anchors.stream()
+                .map(anchor -> anchor.date)
                 .min(Comparator.naturalOrder())
                 .orElse(asOfDate);
 
@@ -105,23 +110,27 @@ public class StrategyBacktestService {
         // strategy-backtest.md, "效能"). Each stock's own buyDate/asOfDate boundaries are then
         // applied in memory per item below.
         Map<String, List<StockDailyPrice>> seriesByStock = loadSeries(stockIds, minBuyDate, asOfDate);
+        List<LocalDate> buyDates = resolveBuyDates(items, anchors, seriesByStock);
 
         BigDecimal totalCost = BigDecimal.ZERO;
         BigDecimal totalProfit = BigDecimal.ZERO;
         int backtestedCount = 0;
         List<BacktestResultItemDto> resultItems = new ArrayList<>(items.size());
 
-        for (BacktestItemRequestDto item : items) {
+        for (int i = 0; i < items.size(); i++) {
+            BacktestItemRequestDto item = items.get(i);
+            LocalDate buyDate = buyDates.get(i);
             List<StockDailyPrice> rows = seriesByStock.getOrDefault(item.getStockId(), Collections.emptyList());
 
             BacktestResultItemDto resultItem = new BacktestResultItemDto();
             resultItem.setStockId(item.getStockId());
-            resultItem.setBuyDate(item.getBuyDate());
+            resultItem.setBuyDate(buyDate);
 
-            BigDecimal buyPrice = findBuyPrice(rows, item.getBuyDate());
+            BigDecimal buyPrice = findBuyPrice(rows, buyDate);
             resultItem.setBuyPrice(buyPrice);
 
-            // A null buyPrice (no row that day, a 0 open, or a buy day after asOfDate) is the only
+            // A null buyPrice (no buy day resolved, no row that day, a 0 open, or a
+            // buy day after asOfDate) is the only
             // way an item ends up unbacktestable: every item that could be bought gets a full result.
             if (buyPrice != null) {
                 BigDecimal buyFee = TradingCostCalculator.fee(buyPrice, LOT_SIZE);
@@ -129,13 +138,13 @@ public class StrategyBacktestService {
                 resultItem.setBuyFee(buyFee);
                 resultItem.setCost(cost);
 
-                SellPick pick = findSellPick(rows, item.getBuyDate());
+                SellPick pick = findSellPick(rows, buyDate);
                 if (pick == null) {
                     // Empty sell window (the buy day is the stock's last traded day on or before
                     // asOfDate): sell at that day's open, which is the buy day itself — sellDate == buyDate,
                     // sellPrice == buyPrice. A fallback for an empty window only, never a floor
                     // under a real pick (specs/backend/strategy-backtest.md, "窗口為空時的退路").
-                    pick = new SellPick(item.getBuyDate(), buyPrice);
+                    pick = new SellPick(buyDate, buyPrice);
                 }
                 BigDecimal sellFee = TradingCostCalculator.fee(pick.openPrice, LOT_SIZE);
                 BigDecimal sellTax = TradingCostCalculator.tax(pick.openPrice, LOT_SIZE);
@@ -169,7 +178,8 @@ public class StrategyBacktestService {
         return response;
     }
 
-    private List<BacktestItemRequestDto> validate(List<BacktestItemRequestDto> items) {
+    /** Rejects a bad request; otherwise returns each item's parsed buy anchor, in request order. */
+    private List<BuyAnchor> validate(List<BacktestItemRequestDto> items) {
         if (items == null || items.isEmpty()) {
             throw new NoBacktestItemsException();
         }
@@ -203,15 +213,77 @@ public class StrategyBacktestService {
         }
 
         LocalDate today = LocalDate.now(TAIPEI);
+        List<BuyAnchor> anchors = new ArrayList<>(items.size());
         for (BacktestItemRequestDto item : items) {
+            if (hasBuyOnOrAfter(item)) {
+                anchors.add(new BuyAnchor(parseBuyOnOrAfter(item), true));
+                continue;
+            }
             // A missing buyDate is treated the same as one after today: both are dates the caller
             // could not honestly have bought on.
             if (item.getBuyDate() == null || item.getBuyDate().isAfter(today)) {
                 throw new InvalidBuyDateException(item.getStockId());
             }
+            anchors.add(new BuyAnchor(item.getBuyDate(), false));
         }
 
-        return items;
+        return anchors;
+    }
+
+    /** Blank counts as not sent, the same reading POST /api/simulated-trades gives it. */
+    private boolean hasBuyOnOrAfter(BacktestItemRequestDto item) {
+        return item.getBuyOnOrAfter() != null && !item.getBuyOnOrAfter().trim().isEmpty();
+    }
+
+    private LocalDate parseBuyOnOrAfter(BacktestItemRequestDto item) {
+        String raw = item.getBuyOnOrAfter();
+        if (item.getBuyDate() != null) {
+            throw new InvalidBuyOnOrAfterException(raw);
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException e) {
+            throw new InvalidBuyOnOrAfterException(raw);
+        }
+    }
+
+    /**
+     * Each item's buy day, in request order: a `buyDate` as sent, a `buyOnOrAfter` as the stock's first
+     * loaded day on or after it with a positive open, or null when there is none. Only here can two
+     * items turn out to share one (stockId, buy day), so the "一筆＝一個買進日" rule is checked again on
+     * the resolved days.
+     */
+    private List<LocalDate> resolveBuyDates(List<BacktestItemRequestDto> items, List<BuyAnchor> anchors,
+                                            Map<String, List<StockDailyPrice>> seriesByStock) {
+        List<LocalDate> buyDates = new ArrayList<>(items.size());
+        Set<String> seen = new HashSet<>();
+        Map<String, BacktestDuplicateItemDto> duplicated = new LinkedHashMap<>();
+        for (int i = 0; i < items.size(); i++) {
+            String stockId = items.get(i).getStockId();
+            BuyAnchor anchor = anchors.get(i);
+            LocalDate buyDate = anchor.onOrAfter
+                    ? findFirstTradedDay(seriesByStock.getOrDefault(stockId, Collections.emptyList()), anchor.date)
+                    : anchor.date;
+            buyDates.add(buyDate);
+            String key = stockId + "|" + buyDate;
+            if (buyDate != null && !seen.add(key)) {
+                duplicated.putIfAbsent(key, new BacktestDuplicateItemDto(stockId, buyDate));
+            }
+        }
+        if (!duplicated.isEmpty()) {
+            throw new DuplicateBacktestItemException(new ArrayList<>(duplicated.values()));
+        }
+        return buyDates;
+    }
+
+    /** `rows` is ascending by trade_date and already bounded to <= asOfDate. */
+    private LocalDate findFirstTradedDay(List<StockDailyPrice> rows, LocalDate onOrAfter) {
+        for (StockDailyPrice row : rows) {
+            if (!row.getTradeDate().isBefore(onOrAfter) && isTradedPrice(row.getOpenPrice())) {
+                return row.getTradeDate();
+            }
+        }
+        return null;
     }
 
     /**
@@ -220,12 +292,16 @@ public class StrategyBacktestService {
      * appear more than once as long as each occurrence has a different buy date. Hash-based
      * rather than a nested scan: at the raised MAX_ITEMS a linear scan per element is quadratic
      * over a list that is now legitimately market-sized. LinkedHashMap keeps the reported items in
-     * request order and reports each offending combination once even if it repeats 3+ times.
+     * request order and reports each offending combination once even if it repeats 3+ times. Items
+     * sent with `buyOnOrAfter` have no buy day yet; resolveBuyDates checks those.
      */
     private List<BacktestDuplicateItemDto> findDuplicateItems(List<BacktestItemRequestDto> items) {
         Set<String> seen = new HashSet<>();
         Map<String, BacktestDuplicateItemDto> duplicated = new LinkedHashMap<>();
         for (BacktestItemRequestDto item : items) {
+            if (hasBuyOnOrAfter(item)) {
+                continue;
+            }
             String key = item.getStockId() + "|" + item.getBuyDate();
             if (!seen.add(key)) {
                 duplicated.putIfAbsent(key, new BacktestDuplicateItemDto(item.getStockId(), item.getBuyDate()));
@@ -295,6 +371,17 @@ public class StrategyBacktestService {
             }
         }
         return maxOpen == null ? null : new SellPick(maxDate, maxOpen);
+    }
+
+    /** Where an item's buy day comes from: `date` itself, or the first traded day on or after it. */
+    private static final class BuyAnchor {
+        private final LocalDate date;
+        private final boolean onOrAfter;
+
+        private BuyAnchor(LocalDate date, boolean onOrAfter) {
+            this.date = date;
+            this.onOrAfter = onOrAfter;
+        }
     }
 
     private static final class SellPick {

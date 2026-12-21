@@ -490,10 +490,34 @@ export interface BacktestResponse {
   taxRatePercent: number
 }
 
+/** 「未來報酬」request: one item per stock, bought on the stock's first traded day on or after
+ * `buyOnOrAfter` — the backend finds that day (specs/backend/strategy-backtest.md「以某日（含）
+ * 以後的第一個交易日買進」). */
+export interface FutureBacktestRequest {
+  /** Last day of the sell window, inclusive: the 未來報酬日 the user picked. */
+  endDate: string
+  items: { stockId: string; buyOnOrAfter: string }[]
+}
+
+/** `buyDate` is the day the backend resolved, `null` (with every other field) when the stock has
+ * no traded day in the window. */
+export type FutureBacktestResultItem = Omit<BacktestResultItem, 'buyDate'> & { buyDate: string | null }
+
+export type FutureBacktestResponse = Omit<BacktestResponse, 'items'> & { items: FutureBacktestResultItem[] }
+
 /** POST /api/strategies/backtest — sends every hit stock regardless of the UI's checkbox
  * state (checkboxes are a display/aggregation filter applied to this response afterwards,
  * never a request filter). */
-export async function backtestStrategies(payload: BacktestRequest, signal?: AbortSignal): Promise<BacktestResponse> {
+export function backtestStrategies(payload: BacktestRequest, signal?: AbortSignal): Promise<BacktestResponse> {
+  return postBacktest<BacktestResponse>(payload, signal)
+}
+
+/** The same endpoint, asked for the 未來報酬 of each hit stock. */
+export function backtestFutureReturns(payload: FutureBacktestRequest, signal?: AbortSignal): Promise<FutureBacktestResponse> {
+  return postBacktest<FutureBacktestResponse>(payload, signal)
+}
+
+async function postBacktest<T>(payload: BacktestRequest | FutureBacktestRequest, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
     response = await fetch('/api/strategies/backtest', {
@@ -512,7 +536,7 @@ export async function backtestStrategies(payload: BacktestRequest, signal?: Abor
     throw new ApiError(body?.code ?? null, `請求失敗（${response.status}）`)
   }
 
-  return (await response.json()) as BacktestResponse
+  return (await response.json()) as T
 }
 
 /** GET /api/strategies — catalogue of strategies/presets, including description text.
