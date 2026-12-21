@@ -55,6 +55,7 @@ type SortColumn = 'buyPrice' | 'returnPercent' | 'profit'
 type SortDirection = 'desc' | 'asc'
 type SortState = { column: SortColumn; direction: SortDirection }
 const RETURN_DESC: SortState = { column: 'returnPercent', direction: 'desc' }
+const PROFIT_DESC: SortState = { column: 'profit', direction: 'desc' }
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -938,6 +939,10 @@ function rowSortValue(
   return item?.profit ?? null
 }
 
+/** What the batch checkboxes judge a 筆 by: its own backtest result, or its stock's 未來報酬 while
+ * that is 生效中. */
+type JudgedItem = Pick<BacktestResultItem, 'buyPrice' | 'sellDate' | 'returnPercent'>
+
 /** 高價組：`buyPrice` 嚴格大於門檻金額的每一筆——逐筆判斷，`buyPrice` 為 `null` 的筆一律不
  * 屬於高價組。Pure and parameterised (never reads component state directly) so the batch
  * checkbox's own click handler AND the 回測成功時的四步預設初始化 both call this ONE
@@ -945,34 +950,34 @@ function rowSortValue(
  * 框改為預設勾選」：兩處不得各自維護一份判斷邏輯，否則會drift）。 */
 function computeHighPriceGroupKeys(
   allItemKeys: string[],
-  backtestItemsByKey: Map<string, BacktestResultItem>,
+  itemsByKey: Map<string, JudgedItem>,
   priceThresholdAmount: number | null,
 ): string[] {
   if (priceThresholdAmount === null) return []
   return allItemKeys.filter((key) => {
-    const buyPrice = backtestItemsByKey.get(key)?.buyPrice
+    const buyPrice = itemsByKey.get(key)?.buyPrice
     return buyPrice != null && buyPrice > priceThresholdAmount
   })
 }
 
 /** 資料不齊組：`sellDate` 為 `null` 的每一筆。Same reuse rationale as
  * `computeHighPriceGroupKeys` above. */
-function computeIncompleteGroupKeys(allItemKeys: string[], backtestItemsByKey: Map<string, BacktestResultItem>): string[] {
-  return allItemKeys.filter((key) => backtestItemsByKey.get(key)?.sellDate === null)
+function computeIncompleteGroupKeys(allItemKeys: string[], itemsByKey: Map<string, JudgedItem>): string[] {
+  return allItemKeys.filter((key) => itemsByKey.get(key)?.sellDate === null)
 }
 
 /** 目前顯示中（不在 `hiddenItemKeys` 內）、報酬率 < 門檻或為 `null` 的每一筆——已被其他框隱
  * 藏的筆一律不動，見「作用範圍」。Same reuse rationale as `computeHighPriceGroupKeys` above. */
 function computeUnderReturnThresholdKeys(
   allItemKeys: string[],
-  backtestItemsByKey: Map<string, BacktestResultItem>,
+  itemsByKey: Map<string, JudgedItem>,
   hiddenItemKeys: Set<string>,
   returnThresholdAmount: number | null,
 ): string[] {
   if (returnThresholdAmount === null) return []
   return allItemKeys.filter((key) => {
     if (hiddenItemKeys.has(key)) return false
-    const returnPercent = backtestItemsByKey.get(key)?.returnPercent
+    const returnPercent = itemsByKey.get(key)?.returnPercent
     return returnPercent == null || returnPercent < returnThresholdAmount
   })
 }
@@ -988,8 +993,64 @@ function computeNotAllMatchKeys(rows: UnionRow[], hiddenItemKeys: Set<string>): 
     .filter((key) => !hiddenItemKeys.has(key))
 }
 
+/** The four batch checkboxes that remember their own state (「取消全選」 is derived instead). */
+interface BatchBoxes {
+  hideIncomplete: boolean
+  highPrice: boolean
+  returnThreshold: boolean
+  allMatch: boolean
+}
+
+/** 「全部勾選」再依序套用勾著的批次框（隱藏資料不齊 → 取消買進價高於 → 僅選取報酬率 → 僅選取全符合）。
+ * The 回測成功時的預設 and the 未來報酬 re-apply both come through here. A box with nothing to act on, or
+ * whose threshold is not valid (`null`), comes back unticked — its own rule for being disabled. */
+function applyBatchBoxes(
+  rows: UnionRow[],
+  itemsByKey: Map<string, JudgedItem>,
+  boxes: BatchBoxes,
+  priceThresholdAmount: number | null,
+  returnThresholdAmount: number | null,
+): { checkedItemKeys: Set<string>; hiddenItemKeys: Set<string>; boxes: BatchBoxes } {
+  const allKeys = rows.flatMap((row) => row.buyDateGroups.map((group) => itemKey(row.stockId, group.buyDate)))
+  const incompleteKeys = boxes.hideIncomplete ? computeIncompleteGroupKeys(allKeys, itemsByKey) : []
+  const highPriceKeys = boxes.highPrice ? computeHighPriceGroupKeys(allKeys, itemsByKey, priceThresholdAmount) : []
+  // 先藏後選：後兩框的作用範圍是此時仍顯示中的筆。
+  const hiddenItemKeys = new Set([...incompleteKeys, ...highPriceKeys])
+  const underReturnKeys = boxes.returnThreshold
+    ? computeUnderReturnThresholdKeys(allKeys, itemsByKey, hiddenItemKeys, returnThresholdAmount)
+    : []
+  const notAllMatchKeys = boxes.allMatch ? computeNotAllMatchKeys(rows, hiddenItemKeys) : []
+
+  const checkedItemKeys = new Set(allKeys)
+  for (const key of [...highPriceKeys, ...underReturnKeys, ...notAllMatchKeys]) checkedItemKeys.delete(key)
+  return {
+    checkedItemKeys,
+    hiddenItemKeys,
+    boxes: {
+      hideIncomplete: incompleteKeys.length > 0,
+      highPrice: highPriceKeys.length > 0,
+      returnThreshold: boxes.returnThreshold && returnThresholdAmount !== null,
+      allMatch: boxes.allMatch,
+    },
+  }
+}
+
+/** Everything the user sets on the table that is judged by one basis (一般回測 or one 未來報酬). The
+ * basis not on screen keeps its own copy, so switching 「啟用未來報酬」 swaps the two back unchanged. */
+interface TableSelection {
+  /** The 未來報酬 it is judged by; `null` for the normal backtest. */
+  future: FutureBacktestResponse | null
+  checkedItemKeys: Set<string>
+  boxes: BatchBoxes
+  sortState: SortState | null
+  sortedRowOrder: string[] | null
+  /** The shared threshold inputs it was last applied with. */
+  priceThresholdInput: string
+  returnThresholdInput: string
+}
+
 /** The one row-order computation: header clicks, the 報酬率降冪 that 「僅選取報酬率 n% 以上」 applies
- * (by hand or as step 4 of the defaults), and the re-rank when 未來報酬 turns on or off all call it.
+ * (by hand or as step 4 of the defaults), and the 收益降冪 of a new 未來報酬 all call it.
  * The sort is stable over `rows`' own default order, which settles ties. `hiddenItemKeys` 用來過濾
  * 父列聚合時「顯示中」的子列，定義與 `visibleGroups` 一致。 */
 function computeSortOrder(
@@ -1272,8 +1333,10 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   const futureRequestRef = useRef<AbortController | null>(null)
   /** The 未來報酬 on screen right now (生效中), `null` while switched off or not fetched. */
   const activeFuture = futureEnabled ? futureResult : null
-  // The `activeFuture` the current row order was ranked by; see the re-rank below.
-  const [rankedFuture, setRankedFuture] = useState<FutureBacktestResponse | null>(null)
+  // The basis the current checkboxes, batch boxes and sort were applied for; see the switch below.
+  const [appliedFuture, setAppliedFuture] = useState<FutureBacktestResponse | null>(null)
+  // The other basis's copy of them: the normal one while 未來報酬 is on screen, and the reverse.
+  const [parkedSelection, setParkedSelection] = useState<TableSelection | null>(null)
 
   // ---------- 月統計 (股票範圍「月統計」— one scan → backtest per segment, strictly one at a
   // time; the result area shows this table instead of the 命中彙總表 whenever `monthlyRows` is set) ----------
@@ -1685,11 +1748,17 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     INVALID_CONFIRM_BARS: 'confirmBars',
   }
 
+  const setBatchBoxes = (boxes: BatchBoxes) => {
+    setHideIncomplete(boxes.hideIncomplete)
+    setPriceThresholdChecked(boxes.highPrice)
+    setReturnThresholdChecked(boxes.returnThreshold)
+    setAllMatchChecked(boxes.allMatch)
+  }
+
   /** 回測成功當下的四步初始化（「全部勾選 → 隱藏資料不齊 → 取消買進價高於 N 元 → 僅選取報
    * 酬率 n% 以上」，順序是契約的一部分——見 specs/frontend/strategy.md「納入計算的勾選框」
    * 「兩個門檻框改為預設勾選」）。首次自動回測與「重試回測」成功時都跑這裡、用同一組純函式
-   * （`computeIncompleteGroupKeys`／`computeHighPriceGroupKeys`／
-   * `computeUnderReturnThresholdKeys`／`computeSortOrder`）算出結果，那組函式正是
+   * （`applyBatchBoxes` 內的各個 `compute…Keys` 與 `computeSortOrder`）算出結果，那組函式正是
    * 三個批次框自己被點擊時各自呼叫的同一份實作，藉此保證「使用者手動點出來的結果」與「回測
    * 剛完成時的預設結果」永遠算不出兩種答案。
    *
@@ -1698,47 +1767,23 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
    * 那些狀態可能仍是「這次回測開始前」的舊值（例如重新掃描後才觸發的自動回測，`unionRows`
    * 閉包還停在上一批命中清單），讀舊狀態算出來的預設值就會套用在錯的一批筆上。 */
   const applyBacktestDefaults = (resp: BacktestResponse, rows: UnionRow[], strategyCount: number) => {
-    const allKeys = rows.flatMap((row) => row.buyDateGroups.map((group) => itemKey(row.stockId, group.buyDate)))
-    const itemsByKey = new Map<string, BacktestResultItem>()
-    for (const item of resp.items) itemsByKey.set(itemKey(item.stockId, item.buyDate), item)
+    const itemsByKey = new Map(resp.items.map((item) => [itemKey(item.stockId, item.buyDate), item]))
+    // 「僅選取全符合」只在送出兩個以上策略時才預設勾選；其餘三框一律套用（沒有對象者回傳未勾選）。
+    const applied = applyBatchBoxes(
+      rows,
+      itemsByKey,
+      { hideIncomplete: true, highPrice: true, returnThreshold: true, allMatch: strategyCount >= 2 },
+      isPriceThresholdInputInvalid(priceThresholdInput) ? null : Number(priceThresholdInput),
+      isReturnThresholdInputInvalid(returnThresholdInput) ? null : Number(returnThresholdInput),
+    )
 
-    // 第 2 步：隱藏資料不齊（無賣出日）— 只隱藏，不改勾選狀態。
-    const incompleteKeys = computeIncompleteGroupKeys(allKeys, itemsByKey)
-    const hideIncompleteNext = incompleteKeys.length > 0
-
-    // 第 3 步：取消買進價高於 N 元 — 取消勾選並隱藏；高價組為空時維持 disabled 且未勾選。
-    const priceAmount = isPriceThresholdInputInvalid(priceThresholdInput) ? null : Number(priceThresholdInput)
-    const highPriceKeys = computeHighPriceGroupKeys(allKeys, itemsByKey, priceAmount)
-    const priceThresholdCheckedNext = highPriceKeys.length > 0
-
-    const hiddenAfterStep3 = new Set<string>([
-      ...(hideIncompleteNext ? incompleteKeys : []),
-      ...(priceThresholdCheckedNext ? highPriceKeys : []),
-    ])
-
-    // 第 4 步：僅選取報酬率 n% 以上 — 作用範圍是此時「仍顯示中」的筆，因此用 hiddenAfterStep3
-    // 排除前兩步已藏起來的筆；只取消勾選，不隱藏，並把排序切到報酬率降冪。
-    const returnAmount = isReturnThresholdInputInvalid(returnThresholdInput) ? null : Number(returnThresholdInput)
-    const underReturnKeys = computeUnderReturnThresholdKeys(allKeys, itemsByKey, hiddenAfterStep3, returnAmount)
-
-    // 第 5 步：僅選取全符合 — 只在送出兩個以上策略時才預設勾選；作用範圍同樣是此時仍顯示中的筆，
-    // 且與第 4 步都只取消勾選、不隱藏，兩者互相交換順序結果相同。
-    const allMatchNext = strategyCount >= 2
-    const notAllMatchKeys = allMatchNext ? computeNotAllMatchKeys(rows, hiddenAfterStep3) : []
-
-    const nextChecked = new Set(allKeys)
-    for (const key of highPriceKeys) nextChecked.delete(key)
-    for (const key of underReturnKeys) nextChecked.delete(key)
-    for (const key of notAllMatchKeys) nextChecked.delete(key)
-
-    setCheckedItemKeys(nextChecked)
-    setHideIncomplete(hideIncompleteNext)
-    setPriceThresholdChecked(priceThresholdCheckedNext)
-    setReturnThresholdChecked(true)
-    setAllMatchChecked(allMatchNext)
+    setCheckedItemKeys(applied.checkedItemKeys)
+    setBatchBoxes({ ...applied.boxes, returnThreshold: true })
     setSortState(RETURN_DESC)
     // A new backtest never has 未來報酬 yet (clearBacktestState dropped the previous list's).
-    setSortedRowOrder(computeSortOrder(rows, RETURN_DESC, itemsByKey, nextChecked, resp.lotSize, hiddenAfterStep3, null))
+    setSortedRowOrder(
+      computeSortOrder(rows, RETURN_DESC, itemsByKey, applied.checkedItemKeys, resp.lotSize, applied.hiddenItemKeys, null),
+    )
   }
 
   /** Sends `POST /api/strategies/backtest` — called automatically once right after a scan
@@ -1810,6 +1855,8 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     futureRequestRef.current = null
     setFutureResult(null)
     setFutureStatus('idle')
+    setAppliedFuture(null)
+    setParkedSelection(null)
   }
 
   /** 股票範圍「月統計」的「開始掃描」: lists every segment, then strictly one segment at a time
@@ -2467,6 +2514,16 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   // (populated in full the moment a scan succeeds, see `runScan`), so "全部的筆都沒有勾選"
   // is just "the tracked set is empty" — no separate derivation is needed.
   const allItemKeys = unionRows.flatMap((row) => row.buyDateGroups.map((group) => itemKey(row.stockId, group.buyDate)))
+  // What the batch checkboxes judge each 筆 by. 未來報酬生效中 every 筆 of a stock is judged by the
+  // stock's one 未來報酬, so they are all in or all out together.
+  const judgedItemsByKey: Map<string, JudgedItem> = futureByStockId
+    ? new Map(
+        unionRows.flatMap((row) => {
+          const item = futureByStockId.get(row.stockId)
+          return item ? row.buyDateGroups.map((group) => [itemKey(row.stockId, group.buyDate), item] as const) : []
+        }),
+      )
+    : backtestItemsByKey
   // 打勾代表「目前全部的筆都沒有勾選」——一個從各筆推導出來的值，不是獨立記住的旗標。
   const cancelAllChecked = backtestResult !== null && allItemKeys.length > 0 && checkedItemKeys.size === 0
 
@@ -2486,7 +2543,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   // 高價組：`buyPrice` 嚴格大於金額的每一筆——單筆列與每一個子列各自判斷，包含摺疊中的子列；
   // `buyPrice` 為 null 的筆（無法回測）一律不屬於高價組。與回測剛完成時的預設初始化共用 `computeHighPriceGroupKeys`（見
   // `applyBacktestDefaults`），不看父列的成本加權均價——「逐筆判斷，不看父列均價」。
-  const highPriceGroupKeys = computeHighPriceGroupKeys(allItemKeys, backtestItemsByKey, priceThresholdAmount)
+  const highPriceGroupKeys = computeHighPriceGroupKeys(allItemKeys, judgedItemsByKey, priceThresholdAmount)
   // 高價組為空、或金額本身不合法時 disabled（未勾選）——沒有東西可以作用，或連範圍都算不出來。
   const priceThresholdDisabled = backtestResult === null || priceThresholdInvalid || highPriceGroupKeys.length === 0
 
@@ -2505,7 +2562,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     })
   }
 
-  const incompleteGroupKeys = computeIncompleteGroupKeys(allItemKeys, backtestItemsByKey)
+  const incompleteGroupKeys = computeIncompleteGroupKeys(allItemKeys, judgedItemsByKey)
   const hiddenItemKeys = new Set([
     ...(priceThresholdChecked ? highPriceGroupKeys : []),
     ...(hideIncomplete ? incompleteGroupKeys : []),
@@ -2515,13 +2572,70 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     ? computeFutureTotals(unionRows, futureByStockId, checkedItemKeys, hiddenItemKeys)
     : backtestTotals
 
-  // Turning 未來報酬 on or off, or receiving a new one while it is on, re-ranks the rows at once by
-  // the current column and direction. Adjusted during render, so no frame shows the old order.
-  if (rankedFuture !== activeFuture) {
-    setRankedFuture(activeFuture)
-    if (sortState && backtestResult) {
+  const returnThresholdInvalid = isReturnThresholdInputInvalid(returnThresholdInput)
+  const returnThresholdAmount = returnThresholdInvalid ? null : Number(returnThresholdInput)
+
+  // The basis changed: 未來報酬 arrived, or was switched off or on again. A new response re-applies the
+  // ticked batch boxes to it and sorts once by 收益降冪; switching only swaps in the parked copy.
+  // Adjusted during render, so no frame mixes one basis's rows with the other's checkboxes.
+  if (appliedFuture !== activeFuture && backtestResult) {
+    const current: TableSelection = {
+      future: appliedFuture,
+      checkedItemKeys,
+      boxes: {
+        hideIncomplete,
+        highPrice: priceThresholdChecked,
+        returnThreshold: returnThresholdChecked,
+        allMatch: allMatchChecked,
+      },
+      sortState,
+      sortedRowOrder,
+      priceThresholdInput,
+      returnThresholdInput,
+    }
+    const reapply = (boxes: BatchBoxes) => {
+      const applied = applyBatchBoxes(unionRows, judgedItemsByKey, boxes, priceThresholdAmount, returnThresholdAmount)
+      setCheckedItemKeys(applied.checkedItemKeys)
+      setBatchBoxes(applied.boxes)
+      return applied
+    }
+    setAppliedFuture(activeFuture)
+    if (parkedSelection?.future === activeFuture) {
+      const { boxes } = parkedSelection
+      setParkedSelection(current)
+      setSortState(parkedSelection.sortState)
+      setSortedRowOrder(parkedSelection.sortedRowOrder)
+      // The thresholds are shared: a ticked box whose number was edited meanwhile would no longer
+      // match the rows it had taken out, so the boxes are applied again with the new number.
+      const thresholdEdited =
+        (boxes.highPrice && parkedSelection.priceThresholdInput !== priceThresholdInput) ||
+        (boxes.returnThreshold && parkedSelection.returnThresholdInput !== returnThresholdInput)
+      if (thresholdEdited) {
+        reapply(boxes)
+      } else {
+        setCheckedItemKeys(parkedSelection.checkedItemKeys)
+        setBatchBoxes(boxes)
+      }
+    } else {
+      // From one 未來報酬 straight to the next, the parked copy is already the normal one.
+      if (appliedFuture === null) setParkedSelection(current)
+      const applied = reapply(current.boxes)
+      // 「取消全選」 ticked with none of the boxes that untick rows: it is what emptied the table, so
+      // it stays in force and nothing is checked again.
+      if (cancelAllChecked && !priceThresholdChecked && !returnThresholdChecked && !allMatchChecked) {
+        setCheckedItemKeys(checkedItemKeys)
+      }
+      setSortState(PROFIT_DESC)
       setSortedRowOrder(
-        computeSortOrder(unionRows, sortState, backtestItemsByKey, checkedItemKeys, backtestResult.lotSize, hiddenItemKeys, futureByStockId),
+        computeSortOrder(
+          unionRows,
+          PROFIT_DESC,
+          backtestItemsByKey,
+          applied.checkedItemKeys,
+          backtestResult.lotSize,
+          applied.hiddenItemKeys,
+          futureByStockId,
+        ),
       )
     }
   }
@@ -2598,13 +2712,11 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
   }
 
   // ---------- 「僅選取報酬率 n% 以上」勾選框 ----------
-  const returnThresholdInvalid = isReturnThresholdInputInvalid(returnThresholdInput)
-  const returnThresholdAmount = returnThresholdInvalid ? null : Number(returnThresholdInput)
   // 目前顯示中（未被「取消買進價高於 N 元」或「隱藏資料不齊」隱藏）、報酬率 < n% 或為 null
   // 的每一筆——逐筆判斷，不看父列合計；已被那兩個框隱藏的筆完全排除在外，本框永遠不會去動
   // 它們（見「作用範圍」）。與回測剛完成時的預設初始化共用 `computeUnderReturnThresholdKeys`
   // （見 `applyBacktestDefaults`）。
-  const underReturnThresholdKeys = computeUnderReturnThresholdKeys(allItemKeys, backtestItemsByKey, hiddenItemKeys, returnThresholdAmount)
+  const underReturnThresholdKeys = computeUnderReturnThresholdKeys(allItemKeys, judgedItemsByKey, hiddenItemKeys, returnThresholdAmount)
   // **不因「沒有筆會被取消」而 disabled**——即使顯示中的每一筆都達標，勾選它仍然會做排序這件
   // 事，因此唯一的 disabled 條件是回測尚未完成或數字本身不合法（範圍不含此二者的空集合檢查）。
   const returnThresholdDisabled = backtestResult === null || returnThresholdInvalid
