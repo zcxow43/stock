@@ -17,6 +17,7 @@ export type StrategyCode =
   | 'MA_BREAKOUT'
   | 'VOLUME_SURGE'
   | 'MA_SQUEEZE_BREAKOUT'
+  | 'SURGE_BASE_BREAKOUT'
 export type PresetCode = 'STRICT' | 'STANDARD' | 'LOOSE'
 export type InvestorCode = 'FOREIGN' | 'TRUST'
 
@@ -262,6 +263,24 @@ export interface MaSqueezeBreakoutDetail {
   maxSpreadPercent: number
 }
 
+/** `SURGE_BASE_BREAKOUT`'s judgement detail — the prior high, the base it rose from, the
+ * consolidation low and the four averages. Nothing of it is rendered; it is modeled so
+ * `item.detail` matches the wire contract (specs/backend/strategy-scan.md「急漲整理突破」). */
+export interface SurgeBaseBreakoutDetail {
+  close: number
+  priorHighDate: string
+  priorHighClose: number
+  baseClose: number
+  lowClose: number
+  consolidationDays: number
+  risePercent: number
+  retracePercent: number
+  ma5: number
+  ma20: number
+  ma60: number
+  ma20FiveDaysAgo: number
+}
+
 export type StrategyDetail =
   | BoxBreakoutDetail
   | HigherLowsDetail
@@ -276,6 +295,7 @@ export type StrategyDetail =
   | MaBreakoutDetail
   | VolumeSurgeDetail
   | MaSqueezeBreakoutDetail
+  | SurgeBaseBreakoutDetail
 
 export interface StrategyHit {
   stockId: string
@@ -342,6 +362,8 @@ export interface StrategyResult {
    * response (never from the card's current inputs). */
   squeezeDays?: number
   squeezePercent?: number
+  /** `SURGE_BASE_BREAKOUT` only (alongside `risePercent`) — the 回檔上限 (%) actually applied. */
+  retracePercent?: number
   matchedCount: number
   items: StrategyHit[]
   insufficientData: string[]
@@ -393,6 +415,8 @@ export interface ScanStrategySelection {
   /** Only sent by `MA_SQUEEZE_BREAKOUT`. */
   squeezeDays?: number
   squeezePercent?: number
+  /** Only sent by `SURGE_BASE_BREAKOUT`. */
+  retracePercent?: number
 }
 
 export interface ScanRequest {

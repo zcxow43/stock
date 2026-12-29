@@ -212,6 +212,11 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.invalidJThreshold(e.getStrategy()));
     }
 
+    @ExceptionHandler(InvalidRetracePercentException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidRetracePercent(InvalidRetracePercentException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.invalidRetracePercent(e.getStrategy()));
+    }
+
     @ExceptionHandler(InvalidSqueezeDaysException.class)
     public ResponseEntity<ErrorResponse> handleInvalidSqueezeDays(InvalidSqueezeDaysException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.invalidSqueezeDays(e.getStrategy()));

@@ -50,6 +50,9 @@ import java.util.List;
  * BigDecimal for the same reason as `jThreshold`: a value with more than one decimal digit
  * deserializes successfully and is rejected by INVALID_INCREASE_PERCENT.
  *
+ * <p>`retracePercent` is accepted only by SURGE_BASE_BREAKOUT — see
+ * specs/backend/strategy-scan.md, "急漲整理突破".
+ *
  * <p>`squeezeDays`/`squeezePercent` are accepted only by MA_SQUEEZE_BREAKOUT — see
  * specs/backend/strategy-scan.md, "均線糾結突破". BigDecimal so a non-integer `squeezeDays` or a
  * two-decimal `squeezePercent` deserializes and is rejected by INVALID_SQUEEZE_DAYS/PERCENT.
@@ -78,6 +81,7 @@ public class StrategySelectionDto {
     private BigDecimal increasePercent;
     private BigDecimal squeezeDays;
     private BigDecimal squeezePercent;
+    private BigDecimal retracePercent;
 
     public StrategySelectionDto() {
     }
@@ -248,6 +252,14 @@ public class StrategySelectionDto {
 
     public void setIncreasePercent(BigDecimal increasePercent) {
         this.increasePercent = increasePercent;
+    }
+
+    public BigDecimal getRetracePercent() {
+        return retracePercent;
+    }
+
+    public void setRetracePercent(BigDecimal retracePercent) {
+        this.retracePercent = retracePercent;
     }
 
     public BigDecimal getSqueezeDays() {

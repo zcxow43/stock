@@ -346,3 +346,8 @@
 .page-strategy:not(.nodesc) .cards .card.sq .desc { width:auto; min-width:0; }
 .page-strategy .setlist { gap:2px; }
 .page-strategy .setrow { height:25px; }
+
+/* fourteen strategy cards: 急漲整理突破 takes a fourth card row (and a 14th settings row); take its ~26px
+   back from the page chrome above the conditions, not from the content */
+.page-strategy .topbar { height:38px; }
+.page-strategy .head h1 { line-height:24px; }

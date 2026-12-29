@@ -24,6 +24,7 @@ import com.stock.exception.InvalidJThresholdException;
 import com.stock.exception.InvalidMaPeriodsException;
 import com.stock.exception.InvalidMacdPeriodsException;
 import com.stock.exception.InvalidRatioPercentException;
+import com.stock.exception.InvalidRetracePercentException;
 import com.stock.exception.InvalidRiseDaysException;
 import com.stock.exception.InvalidRisePercentException;
 import com.stock.exception.InvalidSlowPeriodException;
@@ -79,6 +80,7 @@ public class StrategyScanService {
     private static final int WINDOW_OR_BUY_DAYS_MIN = 1;
     private static final int WINDOW_OR_BUY_DAYS_MAX = 20;
     private static final BigDecimal RATIO_PERCENT_MAX = new BigDecimal("100");
+    private static final BigDecimal RETRACE_PERCENT_MAX = new BigDecimal("100");
     private static final int TOP_N_MIN = 1;
     private static final int TOP_N_MAX = 50;
 
@@ -204,6 +206,7 @@ public class StrategyScanService {
             validateMaPeriods(selection, detector);
             validateIncreasePercent(selection, detector);
             validateSqueezeParams(selection, detector);
+            validateRetracePercent(selection, detector);
             if (selection.getRequireVolume() != null && !detector.acceptsRequireVolume()) {
                 // Only BOX_BREAKOUT accepts requireVolume — see specs/backend/strategy-scan.md, "對
                 // BOX_BREAKOUT 以外的型態帶了 requireVolume".
@@ -355,6 +358,22 @@ public class StrategyScanService {
             validateRangeAndScale(selection.getSqueezePercent(), detector.getSqueezePercentMin(),
                     detector.getSqueezePercentMax(), RISE_PERCENT_MAX_SCALE,
                     () -> new InvalidSqueezePercentException(code));
+        }
+    }
+
+    /**
+     * `retracePercent` (SURGE_BASE_BREAKOUT only): rejected with PARAM_NOT_APPLICABLE for every other
+     * detector; otherwise in [0, 100] with at most one decimal — see specs/backend/strategy-scan.md,
+     * "急漲整理突破" and 驗證與錯誤.
+     */
+    private void validateRetracePercent(StrategySelectionDto selection, PatternDetector detector) {
+        String code = selection.getCode();
+        if (selection.getRetracePercent() != null && !detector.acceptsRetracePercent()) {
+            throw new ParamNotApplicableException(code, "retracePercent");
+        }
+        if (detector.acceptsRetracePercent()) {
+            validatePercentInRange(selection.getRetracePercent(), RETRACE_PERCENT_MAX,
+                    () -> new InvalidRetracePercentException(code));
         }
     }
 

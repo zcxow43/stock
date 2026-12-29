@@ -216,6 +216,12 @@ public interface PatternDetector {
         return BigDecimal.ZERO;
     }
 
+    /** Whether this detector accepts the request's `retracePercent` field — true only for
+     *  SURGE_BASE_BREAKOUT. */
+    default boolean acceptsRetracePercent() {
+        return false;
+    }
+
     /** Whether this detector accepts the request's `squeezeDays` and `squeezePercent` fields — true
      *  only for MA_SQUEEZE_BREAKOUT. */
     default boolean acceptsSqueezeParams() {
