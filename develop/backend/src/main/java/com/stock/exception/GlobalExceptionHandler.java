@@ -212,6 +212,11 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.invalidJThreshold(e.getStrategy()));
     }
 
+    @ExceptionHandler(InvalidContextsException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidContexts(InvalidContextsException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.invalidContexts(e.getStrategy()));
+    }
+
     @ExceptionHandler(InvalidRetracePercentException.class)
     public ResponseEntity<ErrorResponse> handleInvalidRetracePercent(InvalidRetracePercentException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.invalidRetracePercent(e.getStrategy()));

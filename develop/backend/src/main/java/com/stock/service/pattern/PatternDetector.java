@@ -217,9 +217,23 @@ public interface PatternDetector {
     }
 
     /** Whether this detector accepts the request's `retracePercent` field — true only for
-     *  SURGE_BASE_BREAKOUT. */
+     *  HOLD_THEN_RISE. */
     default boolean acceptsRetracePercent() {
         return false;
+    }
+
+    /**
+     * The selectable codes of the request's `contexts` multiSelect, in canonical order — empty (the
+     * default) for every detector that does not accept `contexts`, non-empty only for
+     * HOLD_THEN_RISE. Same double role as {@link #getMaPeriodCodes()}.
+     */
+    default List<String> getContextCodes() {
+        return Collections.emptyList();
+    }
+
+    /** Whether this detector accepts the request's `contexts` field — true only for HOLD_THEN_RISE. */
+    default boolean acceptsContexts() {
+        return !getContextCodes().isEmpty();
     }
 
     /** Whether this detector accepts the request's `squeezeDays` and `squeezePercent` fields — true

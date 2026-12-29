@@ -12,6 +12,7 @@ import com.stock.exception.DaysNotApplicableException;
 import com.stock.exception.DuplicateStrategyException;
 import com.stock.exception.InvalidBuyDaysException;
 import com.stock.exception.InvalidConfirmBarsException;
+import com.stock.exception.InvalidContextsException;
 import com.stock.exception.InvalidDateRangeException;
 import com.stock.exception.InvalidDropDaysException;
 import com.stock.exception.InvalidDropPercentException;
@@ -207,6 +208,7 @@ public class StrategyScanService {
             validateIncreasePercent(selection, detector);
             validateSqueezeParams(selection, detector);
             validateRetracePercent(selection, detector);
+            validateContexts(selection, detector);
             if (selection.getRequireVolume() != null && !detector.acceptsRequireVolume()) {
                 // Only BOX_BREAKOUT accepts requireVolume — see specs/backend/strategy-scan.md, "對
                 // BOX_BREAKOUT 以外的型態帶了 requireVolume".
@@ -362,9 +364,9 @@ public class StrategyScanService {
     }
 
     /**
-     * `retracePercent` (SURGE_BASE_BREAKOUT only): rejected with PARAM_NOT_APPLICABLE for every other
+     * `retracePercent` (HOLD_THEN_RISE only): rejected with PARAM_NOT_APPLICABLE for every other
      * detector; otherwise in [0, 100] with at most one decimal — see specs/backend/strategy-scan.md,
-     * "急漲整理突破" and 驗證與錯誤.
+     * "守穩再漲" and 驗證與錯誤.
      */
     private void validateRetracePercent(StrategySelectionDto selection, PatternDetector detector) {
         String code = selection.getCode();
@@ -389,6 +391,20 @@ public class StrategyScanService {
         if (detector.acceptsMaPeriods()) {
             validateMultiSelect(selection.getMaPeriods(), detector.getMaPeriodCodes(),
                     () -> new InvalidMaPeriodsException(selection.getCode()));
+        }
+    }
+
+    /**
+     * `contexts` (HOLD_THEN_RISE only): same rules as {@link #validateMaPeriods}, against the
+     * detector's own context codes — see specs/backend/strategy-scan.md, "守穩再漲" and 驗證與錯誤.
+     */
+    private void validateContexts(StrategySelectionDto selection, PatternDetector detector) {
+        if (selection.getContexts() != null && !detector.acceptsContexts()) {
+            throw new ParamNotApplicableException(selection.getCode(), "contexts");
+        }
+        if (detector.acceptsContexts()) {
+            validateMultiSelect(selection.getContexts(), detector.getContextCodes(),
+                    () -> new InvalidContextsException(selection.getCode()));
         }
     }
 

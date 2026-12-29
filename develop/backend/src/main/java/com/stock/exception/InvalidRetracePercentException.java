@@ -1,8 +1,8 @@
 package com.stock.exception;
 
 /**
- * SURGE_BASE_BREAKOUT's `retracePercent` falls outside [0, 100], or carries more than one decimal
- * digit — see specs/backend/strategy-scan.md, "急漲整理突破" and 驗證與錯誤.
+ * HOLD_THEN_RISE's `retracePercent` falls outside [0, 100], or carries more than one decimal
+ * digit — see specs/backend/strategy-scan.md, "守穩再漲" and 驗證與錯誤.
  */
 public class InvalidRetracePercentException extends RuntimeException {
 

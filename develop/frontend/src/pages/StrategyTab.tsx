@@ -445,14 +445,14 @@ const PENDING_CONFIRM_LABEL: Record<StrategyCode, string> = {
   MA_BREAKOUT: '已站上，但次一交易日尚未到',
   VOLUME_SURGE: '已放量，但次一交易日尚未到',
   MA_SQUEEZE_BREAKOUT: '已突破，但次一交易日尚未到',
-  SURGE_BASE_BREAKOUT: '已突破，但次一交易日尚未到',
+  HOLD_THEN_RISE: '已守穩再漲，但次一交易日尚未到',
 }
 
 /** Backend validation codes that all mean "a `multiSelect` param dropped below its
  * `minSelected`" — they share ONE handler that finds the card's multiSelect param by `type`
- * (`INVALID_INVESTORS` on the institutional cards, `INVALID_MA_PERIODS` on 站上均線). A future
+ * (`INVALID_INVESTORS` on the institutional cards, `INVALID_MA_PERIODS` on 站上均線, `INVALID_CONTEXTS` on 守穩再漲). A future
  * multiSelect strategy's code is a list entry here, not a new branch. */
-const MULTI_SELECT_ERROR_CODES: string[] = ['INVALID_INVESTORS', 'INVALID_MA_PERIODS']
+const MULTI_SELECT_ERROR_CODES: string[] = ['INVALID_INVESTORS', 'INVALID_MA_PERIODS', 'INVALID_CONTEXTS']
 
 /** The three 法人籌碼 strategy codes — the only place besides `formatStrategyParams`/
  * `renderScanNotes` that names them individually, both for copy that genuinely differs per
@@ -2299,8 +2299,9 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
     if (result.squeezeDays !== undefined && result.squeezePercent !== undefined) {
       return `${name}（糾結 ${result.squeezeDays} 日・幅度 < ${formatTrimmedPercent(result.squeezePercent)}%）`
     }
-    if (result.retracePercent !== undefined && result.risePercent !== undefined) {
-      return `${name}（漲 ≥ ${formatTrimmedPercent(result.risePercent)}%・回檔 ≤ ${formatTrimmedPercent(result.retracePercent)}%）`
+    if (result.retracePercent !== undefined && result.risePercent !== undefined && result.contexts !== undefined) {
+      const contextsPart = result.contexts.map((c) => multiSelectOptionName(result.strategy, c)).join('／')
+      return `${name}（漲 ≥ ${formatTrimmedPercent(result.risePercent)}%・回檔 ≤ ${formatTrimmedPercent(result.retracePercent)}%・${contextsPart}）`
     }
     return name
   }

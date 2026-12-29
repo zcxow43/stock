@@ -1,7 +1,7 @@
 ---
 status: done
 title: "策略型態掃描 API"
-requirement: "策略分頁 — 勾選策略（底底高、箱型突破、上漲支撐、反彈、累積上漲）對股票掃描並列出命中標的；底底高改以 MA5（5 日收盤均線）平滑線為判定基準找擺動低點、遞增幅度亦以 MA5 值比較，原始最低價僅一併回報供對照；底底高／箱型突破／上漲支撐各可選三種靈敏度且漲幅門檻可自行輸入覆寫；累積上漲自行輸入回看天數與漲幅門檻；反彈改為自行輸入「下跌天數／跌幅門檻」與「反彈天數／反彈幅度」，後者為可關閉的選用條件，關閉時只以跌幅判定，兩者皆不再有靈敏度。掃描母體預設只含上市普通股（排除 ETF／特別股／TDR），掃描區間預設近一個月且可自由指定；`risePercent` 的上限改為逐型態認定——箱型突破／底底高／上漲支撐為 0~20，反彈／累積上漲為 0~50；每一筆命中另回報 `buyDate`（進場日）＝**確認完成日的下一個交易日**，回測以該日開盤價買進：上漲支撐為 D+confirmBars+1，其餘十個型態為訊號日的下一個交易日；上漲支撐新增確認長度 confirmBars（1 或 2，預設 2，與靈敏度正交，目錄端點以 params 廣告）；新增三個法人籌碼型態，皆可複選外資（不含外資自營商）與投信、各自判定且任一方達標即命中：法人買賣超佔比（近 windowDays 日買賣超合計取絕對值 ÷ 成交股數合計 ≥ ratioPercent，預設 5 日、10%）、法人連續買超（連續 buyDays 日每日買超，預設 5）、法人買超強度排名（近 windowDays 日買超合計 ÷ 成交股數合計，只有合計為買超者參與，每個交易日各取前 topN 名，預設 5 日、10 名）；三大法人日報收盤後才發布，三者的 buyDate 皆為訊號日的下一個交易日；新增兩個技術指標型態：MACD 黃金交叉（短期／長期 EMA 天數可自訂，預設 5／20，訊號線固定 9，DIF 由下往上穿越 DEA 當日為訊號日）與 KDJ 黃金交叉（KD 固定 9,3,3，J 由下往上同時穿越 K 與 D 當日為訊號日，且前一交易日 J 須低於可自訂門檻 jThreshold，預設 40）；兩者於掃描當下由日線即時運算、取 startDate 前最多 250 個交易日暖身，訊號日之前不足 100 個交易日者不判定，buyDate 為訊號日之後的下一個交易日（尚無下一個交易日時列入 pendingConfirm，與法人籌碼型態同一條規則）；箱型突破新增 requireVolume 開關（boolean，預設 true），為 false 時跳過量能判定，與靈敏度正交、不改動 volumeMultiple，目錄端點以 paramGroups 的 volume 一筆廣告，掃描回應同時回 preset 與 requireVolume；新增均線型態站上均線（MA_BREAKOUT），以 maPeriods 複選 MA5／MA20／MA60（預設三者全選、至少一個），勾選的每一條各自獨立判定、任一條達標即命中：前一交易日收盤 ≤ 該日均線、當日收盤 > 當日均線即為訊號日，不做量能與站穩確認，buyDate 為訊號日的下一個交易日；新增量能型態量多（VOLUME_SURGE，顯示名稱原為「量開始變多」，改為「量多」，只改名不改判定）：訊號日成交量 ≥ 前 5 個交易日（不含當日）平均成交量 ×（1 + increasePercent%），且前一交易日以同一條規則不成立（放量的第一天才是訊號日，連續放量的第 2、3 天不重複出訊號）；increasePercent 由使用者輸入，預設 50，均量窗口固定 5 日不開放輸入，沒有靈敏度，buyDate 為訊號日的下一個交易日；同一檔在掃描區間內對同一型態多次命中時，改為回報區間內第一次命中（原為最近一次），signalDate／buyDate／detail 與回測皆依該次推算，十四個型態一致；新增均線型態均線糾結突破（MA_SQUEEZE_BREAKOUT）：訊號日 D 之前（不含 D）連續 squeezeDays 個交易日每日 MA5／MA20／MA60 三線最大值與最小值之差 ÷ 三線平均 < squeezePercent%（糾結），D 收盤同時高於三線（突破），且 D 的 MA5 > D−1 的 MA5（上彎）；squeezeDays 預設 10、範圍 1~60，squeezePercent 預設 3、範圍 0.1~10 最多一位小數（0 永遠不可能命中，回 400 INVALID_SQUEEZE_PERCENT），無靈敏度、不接受 risePercent，均線掃描時即時計算不落地，前置資料 squeezeDays+59 個交易日，buyDate 為訊號日的下一個交易日；與箱型突破分工——箱型看價格區間、本型態看均線收斂，命中集合刻意不同；新增價格型態急漲整理突破（SURGE_BASE_BREAKOUT），與上漲支撐並列、上漲支撐不變：D 收盤高於前 15 個交易日的最高收盤 P（同價取最晚），P 與 D 之間隔 3~14 個交易日，P 較其前 10 個交易日的最低收盤漲 ≥ risePercent（預設 15、範圍 0~50），整理期最低收盤的回檔 ≤ 該段漲幅的 retracePercent（預設 67、範圍 0~100），且 D 的 MA5 > MA20 > MA60、MA20 高於 5 個交易日前；不看量、無靈敏度，buyDate 為訊號日的下一個交易日"
+requirement: "策略分頁 — 勾選策略（底底高、箱型突破、上漲支撐、反彈、累積上漲）對股票掃描並列出命中標的；底底高改以 MA5（5 日收盤均線）平滑線為判定基準找擺動低點、遞增幅度亦以 MA5 值比較，原始最低價僅一併回報供對照；底底高／箱型突破／上漲支撐各可選三種靈敏度且漲幅門檻可自行輸入覆寫；累積上漲自行輸入回看天數與漲幅門檻；反彈改為自行輸入「下跌天數／跌幅門檻」與「反彈天數／反彈幅度」，後者為可關閉的選用條件，關閉時只以跌幅判定，兩者皆不再有靈敏度。掃描母體預設只含上市普通股（排除 ETF／特別股／TDR），掃描區間預設近一個月且可自由指定；`risePercent` 的上限改為逐型態認定——箱型突破／底底高／上漲支撐為 0~20，反彈／累積上漲為 0~50；每一筆命中另回報 `buyDate`（進場日）＝**確認完成日的下一個交易日**，回測以該日開盤價買進：上漲支撐為 D+confirmBars+1，其餘十個型態為訊號日的下一個交易日；上漲支撐新增確認長度 confirmBars（1 或 2，預設 2，與靈敏度正交，目錄端點以 params 廣告）；新增三個法人籌碼型態，皆可複選外資（不含外資自營商）與投信、各自判定且任一方達標即命中：法人買賣超佔比（近 windowDays 日買賣超合計取絕對值 ÷ 成交股數合計 ≥ ratioPercent，預設 5 日、10%）、法人連續買超（連續 buyDays 日每日買超，預設 5）、法人買超強度排名（近 windowDays 日買超合計 ÷ 成交股數合計，只有合計為買超者參與，每個交易日各取前 topN 名，預設 5 日、10 名）；三大法人日報收盤後才發布，三者的 buyDate 皆為訊號日的下一個交易日；新增兩個技術指標型態：MACD 黃金交叉（短期／長期 EMA 天數可自訂，預設 5／20，訊號線固定 9，DIF 由下往上穿越 DEA 當日為訊號日）與 KDJ 黃金交叉（KD 固定 9,3,3，J 由下往上同時穿越 K 與 D 當日為訊號日，且前一交易日 J 須低於可自訂門檻 jThreshold，預設 40）；兩者於掃描當下由日線即時運算、取 startDate 前最多 250 個交易日暖身，訊號日之前不足 100 個交易日者不判定，buyDate 為訊號日之後的下一個交易日（尚無下一個交易日時列入 pendingConfirm，與法人籌碼型態同一條規則）；箱型突破新增 requireVolume 開關（boolean，預設 true），為 false 時跳過量能判定，與靈敏度正交、不改動 volumeMultiple，目錄端點以 paramGroups 的 volume 一筆廣告，掃描回應同時回 preset 與 requireVolume；新增均線型態站上均線（MA_BREAKOUT），以 maPeriods 複選 MA5／MA20／MA60（預設三者全選、至少一個），勾選的每一條各自獨立判定、任一條達標即命中：前一交易日收盤 ≤ 該日均線、當日收盤 > 當日均線即為訊號日，不做量能與站穩確認，buyDate 為訊號日的下一個交易日；新增量能型態量多（VOLUME_SURGE，顯示名稱原為「量開始變多」，改為「量多」，只改名不改判定）：訊號日成交量 ≥ 前 5 個交易日（不含當日）平均成交量 ×（1 + increasePercent%），且前一交易日以同一條規則不成立（放量的第一天才是訊號日，連續放量的第 2、3 天不重複出訊號）；increasePercent 由使用者輸入，預設 50，均量窗口固定 5 日不開放輸入，沒有靈敏度，buyDate 為訊號日的下一個交易日；同一檔在掃描區間內對同一型態多次命中時，改為回報區間內第一次命中（原為最近一次），signalDate／buyDate／detail 與回測皆依該次推算，十四個型態一致；新增均線型態均線糾結突破（MA_SQUEEZE_BREAKOUT）：訊號日 D 之前（不含 D）連續 squeezeDays 個交易日每日 MA5／MA20／MA60 三線最大值與最小值之差 ÷ 三線平均 < squeezePercent%（糾結），D 收盤同時高於三線（突破），且 D 的 MA5 > D−1 的 MA5（上彎）；squeezeDays 預設 10、範圍 1~60，squeezePercent 預設 3、範圍 0.1~10 最多一位小數（0 永遠不可能命中，回 400 INVALID_SQUEEZE_PERCENT），無靈敏度、不接受 risePercent，均線掃描時即時計算不落地，前置資料 squeezeDays+59 個交易日，buyDate 為訊號日的下一個交易日；與箱型突破分工——箱型看價格區間、本型態看均線收斂，命中集合刻意不同；新增價格型態守穩再漲（HOLD_THEN_RISE），與上漲支撐並列、上漲支撐不變，一律看收盤：B 日單日漲幅 ≥ risePercent（預設 5、範圍 0~50），B+1 與 B+2 收盤的回檔皆 ≤ 該日漲幅的 retracePercent（預設 75、範圍 0~100），B+3~B+7 中第一個收盤高於 B～B+2 最高收盤的交易日為訊號日，期間收盤跌破同一條下限即不成立；B 之前的走勢分平盤／下跌／其他，以 contexts 複選（預設全選、至少一個）；不看量、無靈敏度，buyDate 為訊號日的下一個交易日"
 depends_on: [stock-price-ingestion, stock-catalog, institutional-trade-ingestion, stock-indicator-statistics]
 ---
 
@@ -9,7 +9,7 @@ depends_on: [stock-price-ingestion, stock-catalog, institutional-trade-ingestion
 
 ## Overview
 
-在既有日線行情上做**型態偵測**，回報哪些股票在指定區間內出現了某個型態。目前支援十四個型態：六個價格型態——底底高（`HIGHER_LOWS`）、箱型突破（`BOX_BREAKOUT`）、上漲支撐（`RISING_SUPPORT`）、反彈（`REBOUND`）、累積上漲（`CUMULATIVE_RISE`）、急漲整理突破（`SURGE_BASE_BREAKOUT`）；三個法人籌碼型態——法人買賣超佔比（`INSTITUTIONAL_NET_RATIO`）、法人連續買超（`INSTITUTIONAL_CONSECUTIVE_BUY`）、法人買超強度排名（`INSTITUTIONAL_STRENGTH_RANK`）；兩個技術指標型態——MACD 黃金交叉（`MACD_GOLDEN_CROSS`）、KDJ 黃金交叉（`KDJ_GOLDEN_CROSS`）；兩個均線型態——站上均線（`MA_BREAKOUT`）、均線糾結突破（`MA_SQUEEZE_BREAKOUT`）；以及一個量能型態——量多（`VOLUME_SURGE`）。
+在既有日線行情上做**型態偵測**，回報哪些股票在指定區間內出現了某個型態。目前支援十四個型態：六個價格型態——底底高（`HIGHER_LOWS`）、箱型突破（`BOX_BREAKOUT`）、上漲支撐（`RISING_SUPPORT`）、反彈（`REBOUND`）、累積上漲（`CUMULATIVE_RISE`）、守穩再漲（`HOLD_THEN_RISE`）；三個法人籌碼型態——法人買賣超佔比（`INSTITUTIONAL_NET_RATIO`）、法人連續買超（`INSTITUTIONAL_CONSECUTIVE_BUY`）、法人買超強度排名（`INSTITUTIONAL_STRENGTH_RANK`）；兩個技術指標型態——MACD 黃金交叉（`MACD_GOLDEN_CROSS`）、KDJ 黃金交叉（`KDJ_GOLDEN_CROSS`）；兩個均線型態——站上均線（`MA_BREAKOUT`）、均線糾結突破（`MA_SQUEEZE_BREAKOUT`）；以及一個量能型態——量多（`VOLUME_SURGE`）。
 
 此模組**只讀不寫**：輸入是 `stock_daily_price` 的 OHLCV，以及法人籌碼型態另外讀取的 `stock_institutional_trade`（三大法人買賣超，見 `specs/dba/stock-institutional-trade.md`，由 `specs/backend/institutional-trade-ingestion.md` 寫入）；輸出是即時算出的命中清單，不落地任何結果表。理由是型態判定完全由參數決定，同一批行情換一組靈敏度就是另一組答案；把結果存起來會立刻面臨「這列是用哪組參數算的、參數改了要不要重算」的問題，而重算成本本來就低（單檔單區間只是一次順序掃描）。
 
@@ -21,7 +21,7 @@ depends_on: [stock-price-ingestion, stock-catalog, institutional-trade-ingestion
 
 其中三個型態（底底高、箱型突破、上漲支撐）各有三段靈敏度（`STRICT` / `STANDARD` / `LOOSE`），由呼叫端逐一指定。靈敏度只改門檻，不改判定邏輯。
 
-**累積上漲、反彈、急漲整理突破、三個法人籌碼型態、兩個技術指標型態、站上均線、均線糾結突破與量多都沒有靈敏度**，它們的參數全部由呼叫端直接指定：累積上漲為回看天數 `days` 與漲幅門檻 `risePercent`；反彈為下跌天數 `dropDays`、跌幅門檻 `dropPercent`、反彈天數 `riseDays`、反彈幅度 `risePercent`；急漲整理突破為漲幅門檻 `risePercent` 與回檔上限 `retracePercent`；法人籌碼型態的參數見「法人籌碼型態」一節，技術指標型態的參數見「技術指標型態」一節，站上均線、均線糾結突破與量多的參數見各自小節（**後八者皆不接受 `risePercent`**——它們不看漲幅）。理由是這兩個型態的參數本身就是使用者要調的全部，靈敏度在此只是「幾個數字的三組預設組合」——一旦每個數字都能自己填，那三段就不再表達任何判定上的差異，只是多一層要先選、選了又會被覆寫的中介。其餘三個型態的靈敏度仍決定回看長度、擺動根數、量能倍數、確認根數與盤整前提等多項參數，不能以少數幾個輸入取代，因此保持不變。
+**累積上漲、反彈、守穩再漲、三個法人籌碼型態、兩個技術指標型態、站上均線、均線糾結突破與量多都沒有靈敏度**，它們的參數全部由呼叫端直接指定：累積上漲為回看天數 `days` 與漲幅門檻 `risePercent`；反彈為下跌天數 `dropDays`、跌幅門檻 `dropPercent`、反彈天數 `riseDays`、反彈幅度 `risePercent`；守穩再漲為漲幅門檻 `risePercent`、回檔上限 `retracePercent` 與前段走勢 `contexts`；法人籌碼型態的參數見「法人籌碼型態」一節，技術指標型態的參數見「技術指標型態」一節，站上均線、均線糾結突破與量多的參數見各自小節（**後八者皆不接受 `risePercent`**——它們不看漲幅）。理由是這兩個型態的參數本身就是使用者要調的全部，靈敏度在此只是「幾個數字的三組預設組合」——一旦每個數字都能自己填，那三段就不再表達任何判定上的差異，只是多一層要先選、選了又會被覆寫的中介。其餘三個型態的靈敏度仍決定回看長度、擺動根數、量能倍數、確認根數與盤整前提等多項參數，不能以少數幾個輸入取代，因此保持不變。
 
 **有靈敏度的三個型態，其漲幅門檻可由呼叫端逐一覆寫**：請求中該策略的 `risePercent` 有值時，取代靈敏度表裡的漲幅欄位；省略時沿用靈敏度的值。靈敏度仍決定該型態的其餘參數（回看長度、擺動根數、量能倍數、確認根數、盤整前提）。各型態被覆寫的是哪一欄，註明在下方各自的參數表下。
 
@@ -36,9 +36,9 @@ depends_on: [stock-price-ingestion, stock-catalog, institutional-trade-ingestion
 | 上漲支撐 | `0` ~ `20` | **單日**漲幅 |
 | 反彈 | `0` ~ `50` | 自谷底起算的反彈幅度 |
 | 累積上漲 | `0` ~ `50` | 窗口內的累積漲幅 |
-| 急漲整理突破 | `0` ~ `50` | 前高收盤較其前 10 個交易日最低收盤的漲幅 |
+| 守穩再漲 | `0` ~ `50` | **單日**漲幅 |
 
-上限之所以分成兩級，是因為這六個 `risePercent` 量的不是同一件事。上漲支撐看的是**單日**漲幅，而台股單日漲跌幅限制為 10%——允許填 30 只會讓使用者送出一個**在規則上不可能命中**的掃描，然後拿到零結果卻看不出原因。箱型突破的突破幅度與底底高的每段遞增幅度同理：到了 20% 以上已經不是那個型態在描述的行為。反彈、累積上漲與急漲整理突破量的是跨多個交易日的累積幅度，50% 在真實行情中確實會出現，因此保留較寬的上限。
+上限之所以分成兩級，是因為這六個 `risePercent` 量的不是同一件事。上漲支撐看的是**單日**漲幅，而台股單日漲跌幅限制為 10%——允許填 30 只會讓使用者送出一個**在規則上不可能命中**的掃描，然後拿到零結果卻看不出原因。箱型突破的突破幅度與底底高的每段遞增幅度同理：到了 20% 以上已經不是那個型態在描述的行為。反彈與累積上漲量的是跨多個交易日的累積幅度，50% 在真實行情中確實會出現，因此保留較寬的上限。守穩再漲的上限依需求指定為 50；它量的也是單日漲幅，2026 年 1098 檔行情中單日收盤漲幅超過 10.1% 的只有 96 筆，門檻填超過 10 時幾乎零命中。
 
 **一個永遠不可能命中的請求應該被拒絕，而不是被受理後回零命中**——零命中與「參數填錯」在畫面上長得一模一樣，使用者無從分辨。反彈的 `dropPercent` 維持 `0` ~ `50`，理由同反彈的 `risePercent`。
 
@@ -195,54 +195,57 @@ depends_on: [stock-price-ingestion, stock-catalog, institutional-trade-ingestion
 
 **本型態同樣不驗證漲勢是否延續**，理由與反彈相同。
 
-#### 急漲整理突破 `SURGE_BASE_BREAKOUT`
+#### 守穩再漲 `HOLD_THEN_RISE`
 
-一段**急漲**之後，在高檔窄幅**整理**而沒有跌掉太多，接著收盤**創整理前高點的新高**。與上漲支撐並列為兩個獨立型態，上漲支撐的判定不因本型態改變。
+單日上漲一根之後，連兩天沒有跌掉太多，接著往上漲。與上漲支撐並列為兩個獨立型態，上漲支撐的判定不因本型態改變。
 
-一律以**收盤價**判定。對區間內每個交易日 D 判定，**D 是回報的 `signalDate`**：
+一律以**收盤價**判定，B 為上漲那一天，U 為訊號日：
 
-1. **前高 P**：D **之前**（不含 D）連續 15 個交易日中收盤價最高的一天；同價時取**最晚**的一天。D 收盤 **>** P 收盤。
-2. **整理**：P 與 D 之間（兩端皆不含）的交易日數為 `3` ~ `14`。
-3. **急漲**：基準價 = P **之前**（不含 P）連續 10 個交易日的最低收盤價。`P 收盤 ÷ 基準價 − 1 ≥ risePercent`。
-4. **支撐守住**：整理低點 = P 與 D 之間（兩端皆不含）的最低收盤價。`(P 收盤 − 整理低點) ÷ (P 收盤 − 基準價) ≤ retracePercent`。
-5. **均線多頭排列**：D 的 `MA5 > MA20 > MA60`，且 D 的 MA20 **>** D−5（5 個交易日前）的 MA20。均線定義與站上均線完全相同，全系統只有這一種均線。
+1. **一根**：`B 收盤 ÷ B−1 收盤 − 1 ≥ risePercent`，且 B 收盤必須高於 B−1 收盤。
+2. **連兩天不掉**：下限 = `B 收盤 − retracePercent × (B 收盤 − B−1 收盤)`；B+1 與 B+2 的收盤都 `≥` 下限。
+3. **後來往上**：U = B+3 ~ B+7 中，第一個收盤 `>` B、B+1、B+2 三日最高收盤的交易日。U 之前任一天（B+3 起）收盤 `<` 下限，或到 B+7 都沒有出現 U，這個 B 不成立。
+4. **前段走勢**：依下列順序分類，分類結果必須在 `contexts` 之內。
 
-五步皆成立即命中。**不看成交量。**
+| 代碼 | 名稱 | 條件（依序判斷，先成立者為準） |
+|---|---|---|
+| `FLAT` | 平盤 | B **之前**（不含 B）連續 10 個交易日的收盤，`最高 ÷ 最低 − 1 ≤ 8%` |
+| `DROP` | 下跌 | B−1 收盤較 B **之前**（不含 B）連續 20 個交易日的最高收盤低 `7%` 以上（含） |
+| `OTHER` | 其他 | 以上皆不成立 |
+
+**U 是回報的 `signalDate`**，落在掃描區間內的必須是 U；B 可以早於 `startDate`。多個 B 在同一個 U 成立時，回報其中**最晚**的 B（前段走勢不在 `contexts` 之內的 B 不參與）。
+
+**不看成交量。** 需求所說的「前面有跌幅，能量釋放完」只以 `DROP` 這個分類表達，沒有另外判定「能量釋放完」。
 
 | 參數 | 型別 | 預設 | 範圍 | 說明 |
 |---|---|---|---|---|
-| `risePercent` | 數值 | `15` | `0` ~ `50`，最多一位小數 | 第 3 步的漲幅門檻，單位 % |
-| `retracePercent` | 數值 | `67` | `0` ~ `100`，最多一位小數 | 第 4 步的回檔上限：整理期最多跌掉這段漲幅的多少，單位 % |
+| `risePercent` | 數值 | `5` | `0` ~ `50`，最多一位小數 | 第 1 步的單日漲幅門檻，單位 % |
+| `retracePercent` | 數值 | `75` | `0` ~ `100`，最多一位小數 | 第 2 步的回檔上限：最多跌掉 B 當日漲幅的多少，單位 % |
+| `contexts` | 複選 | `["FLAT","DROP","OTHER"]` | 至少一個 | 第 4 步要算進來的前段走勢 |
 
-只有這兩個參數，沒有靈敏度（`presets` 為空陣列）；15、10、3 ~ 14 與均線天數皆為固定值，不開放輸入。不接受 `days` 與其餘型態專屬的欄位。
+沒有靈敏度（`presets` 為空陣列）；2 天、B+3 ~ B+7、10／20 天與 8%／7% 皆為固定值，不開放輸入。不接受 `days` 與其餘型態專屬的欄位。
 
-**邊界**：第 1、5 步取嚴格大於——D 收盤恰等於 P 收盤、或任兩條均線相等都不命中；第 3、4 步恰等於門檻時成立。
+**邊界**：漲幅、下限、8%、7% 恰等於門檻時成立；第 3 步的「高於」取嚴格大於。`risePercent = 0` 時仍須 B 收盤高於 B−1 收盤。B−1 收盤為 `0`（異常列）時漲幅沒有定義，該 B 不成立。
 
-**`retracePercent = 0` 是合法值，但不會命中**：P 取同價中最晚的一天，整理期每一天的收盤都低於 P 收盤，回檔必大於 0%。
+**與上漲支撐的分工**：上漲支撐的訊號日是上漲那一天，其後 `confirmBars` 日守住起漲收盤；本型態容許回檔到漲幅的一定比例，而且要等到收盤再創這三日新高才出訊號。
 
-**基準價為 `0`、或 P 收盤不高於基準價時不命中**：前者漲幅沒有定義（收盤為 `0` 的異常列，與累積上漲同一處置），後者沒有漲幅可供計算回檔。
-
-**與上漲支撐的分工**：上漲支撐看**單日**上漲後 `confirmBars` 日守住起漲收盤；本型態看**一段**急漲、其後 3 ~ 14 個交易日的整理、再創收盤新高。
-
-**本型態只辨識圖形，不代表之後會漲。** 2026 年行情的試算中，本型態進場後 10 個交易日的報酬中位數為 `−4.2%`（上漲支撐為 `−2.4%`），報酬達 `20%` 以上的佔命中的 `10%`（上漲支撐為 `5%`）。
+**本型態只辨識圖形，不代表之後會漲。** 2026 年行情、1098 檔、預設參數的試算（訊號日次一交易日開盤買進、持有 10 個交易日、未扣成本）：可計算的命中 3,606 筆，報酬中位數 `−3.3%`，`38%` 上漲，`9%` 漲幅達 `20%` 以上；上半年中位數 `−1.1%`，下半年 `−5.1%`。
 
 `detail`：
 
-- `close`：D 的收盤價
-- `priorHighDate`／`priorHighClose`：P 的日期與收盤價
-- `baseClose`：基準價
-- `lowClose`：整理低點
-- `consolidationDays`：P 與 D 之間的交易日數（整數）
-- `risePercent`／`retracePercent`：實際算出的漲幅與回檔，單位 %
-- `ma5`／`ma20`／`ma60`：D 當日三條均線值；`ma20FiveDaysAgo`：D−5 的 MA20
+- `barDate`／`barClose`／`prevClose`：B 的日期、B 收盤價、B−1 收盤價
+- `risePercent`：B 實際的單日漲幅，單位 %
+- `lowestHoldClose`：B+1 與 B+2 兩日的最低收盤價
+- `retracePercent`：`(barClose − lowestHoldClose) ÷ (barClose − prevClose)`，單位 %；兩日收盤都高於 B 時為負數
+- `close`：U 的收盤價
+- `context`：前段走勢代碼
 
-價格、均線與百分比皆四捨五入至兩位小數，僅為對照資訊，**判定一律使用未經四捨五入的原值**。
+價格與百分比皆四捨五入至兩位小數，僅為對照資訊，**判定一律使用未經四捨五入的原值**。
 
-**前置資料**：含 D 至少要有 60 個交易日的收盤價（MA60），D 才判定。不足者該日不判定，**不算未命中**；區間內沒有任何一個 D 可判定的股票列入 `insufficientData`。交易日依該檔 `stock_daily_price` 的相鄰資料列認定，停牌缺列不佔位、不插補。
+**前置資料**：B 之前至少要有 20 個交易日的收盤價，B 才參與判定。U 當日至少有一個 B（最近為 U−3）可判定時，U 才算可判定；區間內沒有任何一個 U 可判定的股票列入 `insufficientData`。交易日依該檔 `stock_daily_price` 的相鄰資料列認定，停牌缺列不佔位、不插補。
 
-**進場日**：`buyDate` 為 D 之後的下一個交易日，完整處置（含 `pendingConfirm`）見「進場日（`buyDate`）」。
+**進場日**：`buyDate` 為 U 之後的下一個交易日，完整處置（含 `pendingConfirm`）見「進場日（`buyDate`）」。
 
-**收斂**：同一檔在區間內多次命中時，回報區間內的第一次，與其餘型態相同。
+**收斂**：同一檔在區間內多次命中時，回報區間內的第一個 U，與其餘型態相同。
 
 ### 法人籌碼型態
 
@@ -567,7 +570,7 @@ MA5、MA20、MA60 三條均線先**糾結**一段時間，之後收盤**同時�
 | 上漲支撐 | D + `confirmBars` | D + `confirmBars` + 1 |
 | 反彈 | `signalDate`（S） | S 之後的下一個交易日 |
 | 累積上漲 | `signalDate`（D） | D 之後的下一個交易日 |
-| 急漲整理突破 | `signalDate`（D） | D 之後的下一個交易日 |
+| 守穩再漲 | `signalDate`（U） | U 之後的下一個交易日 |
 | 法人買賣超佔比／法人連續買超／法人買超強度排名 | `signalDate`（D，日報於 D 收盤後發布） | D 之後的下一個交易日 |
 | MACD 黃金交叉／KDJ 黃金交叉 | `signalDate`（D） | D 之後的下一個交易日 |
 | 站上均線 | `signalDate`（D） | D 之後的下一個交易日 |
@@ -614,7 +617,7 @@ MA5、MA20、MA60 三條均線先**糾結**一段時間，之後收盤**同時�
 ### 區間與資料前置需求
 
 - `startDate` / `endDate` 皆省略時，區間為 `endDate = 今日`、`startDate = 今日往前一個日曆月`。
-- **判定所需的前置資料取自 `startDate` 之前**：箱型突破需要 `lookback` 個交易日、底底高需要 `swingBars + 4` 個交易日（`swingBars` 供左側比較，另 4 根供最左那一日算出 MA5）、上漲支撐需要 `lookback` 個交易日、反彈需要 `dropDays − 1 + riseDays` 個交易日（谷底最早可落在 `startDate` 往前 `riseDays` 個交易日處，其跌段窗口再往前 `dropDays − 1` 個交易日；`requireRise` 為 `false` 時只需 `dropDays − 1`）、累積上漲需要 `days − 1` 個交易日、急漲整理突破需要 `59` 個交易日、法人買賣超佔比與法人買超強度排名需要 `windowDays − 1` 個交易日、法人連續買超需要 `buyDays − 1` 個交易日（法人籌碼型態的日線與法人資料皆需涵蓋這段）、MACD 黃金交叉與 KDJ 黃金交叉讀取最多 250 個交易日作為指標暖身（見「技術指標型態」的共通規則）、站上均線需要 `max(勾選的均線天數)` 個交易日（判定 `startDate` 當天要用到前一交易日的均線值，而那個均線值本身又要往前 n−1 根）、量多需要 `6` 個交易日（D 的基準均量取 D−1～D−5，而判定 D−1 是否已放量要用到 D−2～D−6）、均線糾結突破需要 `squeezeDays + 59` 個交易日（糾結窗口最早一日 D−`squeezeDays` 的 MA60 要再往前 59 根）。這些資料只用於判定，不會被回報為命中。
+- **判定所需的前置資料取自 `startDate` 之前**：箱型突破需要 `lookback` 個交易日、底底高需要 `swingBars + 4` 個交易日（`swingBars` 供左側比較，另 4 根供最左那一日算出 MA5）、上漲支撐需要 `lookback` 個交易日、反彈需要 `dropDays − 1 + riseDays` 個交易日（谷底最早可落在 `startDate` 往前 `riseDays` 個交易日處，其跌段窗口再往前 `dropDays − 1` 個交易日；`requireRise` 為 `false` 時只需 `dropDays − 1`）、累積上漲需要 `days − 1` 個交易日、守穩再漲需要 `27` 個交易日（B 最早可落在 `startDate` 往前 7 個交易日處，其前段走勢再往前 20 個交易日）、法人買賣超佔比與法人買超強度排名需要 `windowDays − 1` 個交易日、法人連續買超需要 `buyDays − 1` 個交易日（法人籌碼型態的日線與法人資料皆需涵蓋這段）、MACD 黃金交叉與 KDJ 黃金交叉讀取最多 250 個交易日作為指標暖身（見「技術指標型態」的共通規則）、站上均線需要 `max(勾選的均線天數)` 個交易日（判定 `startDate` 當天要用到前一交易日的均線值，而那個均線值本身又要往前 n−1 根）、量多需要 `6` 個交易日（D 的基準均量取 D−1～D−5，而判定 D−1 是否已放量要用到 D−2～D−6）、均線糾結突破需要 `squeezeDays + 59` 個交易日（糾結窗口最早一日 D−`squeezeDays` 的 MA60 要再往前 59 根）。這些資料只用於判定，不會被回報為命中。
 - **確認資料與進場日取自 `endDate` 之後**：`buyDate` 是確認完成日之後的下一個交易日（見「進場日（`buyDate`）」），因此掃描一律須一併讀入 `endDate` 之後的行情——其餘十三個型態最多 1 個交易日，上漲支撐最多 `confirmBars + 1` 個交易日（確認日的收盤加上進場日那一列）。尚未存在時依該節的收斂方式處理，該檔落入 `pendingConfirm`。法人資料本身只讀到 `endDate` 為止。
 - 某檔的前置資料不足以完成判定時，該檔列入該策略的 `insufficientData`，**不視為未命中**。兩者必須分開：「掃過了沒有型態」與「資料不夠所以沒掃」對使用者是完全不同的訊息。
 - 型態判定一律以**相鄰交易日**比較，不因停牌造成的日曆間隔做任何插補。此規則與 `specs/backend/stock-indicator-statistics.md` 的交叉判定一致，不得各自為政。
@@ -779,13 +782,16 @@ Response `200`：
       ]
     },
     {
-      "code": "SURGE_BASE_BREAKOUT",
-      "name": "急漲整理突破",
-      "description": "前高較其前 10 個交易日最低收盤漲幅達門檻，其後整理 3～14 個交易日、回檔未超過上限，當日收盤高於前高且 MA5 > MA20 > MA60、MA20 上升",
+      "code": "HOLD_THEN_RISE",
+      "name": "守穩再漲",
+      "description": "單日收盤漲幅達門檻，其後 2 個交易日收盤的回檔皆未超過上限，再於 5 個交易日內首次收盤高於這三日，該日為訊號日",
       "presets": [],
       "params": [
-        { "code": "risePercent",    "name": "漲幅門檻", "unit": "%", "default": 15, "min": 0, "max": 50,  "step": 0.1 },
-        { "code": "retracePercent", "name": "回檔上限", "unit": "%", "default": 67, "min": 0, "max": 100, "step": 0.1 }
+        { "code": "risePercent",    "name": "漲幅門檻", "unit": "%", "default": 5,  "min": 0, "max": 50,  "step": 0.1 },
+        { "code": "retracePercent", "name": "回檔上限", "unit": "%", "default": 75, "min": 0, "max": 100, "step": 0.1 },
+        { "code": "contexts", "name": "前段走勢", "type": "multiSelect",
+          "options": [ { "code": "FLAT", "name": "平盤" }, { "code": "DROP", "name": "下跌" }, { "code": "OTHER", "name": "其他" } ],
+          "default": ["FLAT", "DROP", "OTHER"], "minSelected": 1 }
       ]
     }
   ]
@@ -796,8 +802,8 @@ Response `200`：
 
 `presets` 與 `params` 的關係：
 - **有靈敏度的型態**：`presets` 為三段，`params` 為空陣列或不出現；卡片上顯示的說明文字取自目前選定那一段的 `description`。
-- **參數型別**：`params` 的項目不帶 `type` 時為數字參數（`unit`／`default`／`min`／`max`／`step`；`unit` 可為空字串，表示沒有單位，目前為 KDJ 黃金交叉的 `jThreshold`；`min` 可為負數）；`type` 為 `multiSelect` 時為複選參數，帶 `options`（每筆 `code` 與 `name`）、`default`（預設勾選的 `code` 陣列）與 `minSelected`（至少勾選幾個），請求中以 `code` 陣列送出。目前為法人籌碼型態的 `investors` 與站上均線的 `maPeriods`，但這個機制不綁任何策略——前端依 `type` 決定畫數字輸入還是勾選框，同樣不得以策略或參數 `code` 寫死。
-- **無靈敏度的型態**（目前為累積上漲、反彈、三個法人籌碼型態、兩個技術指標型態、站上均線、量多、均線糾結突破與急漲整理突破）：`presets` 為**空陣列**，`params` 列出該型態的每一個可輸入參數；卡片上顯示的說明文字取自策略層級的 `description`。
+- **參數型別**：`params` 的項目不帶 `type` 時為數字參數（`unit`／`default`／`min`／`max`／`step`；`unit` 可為空字串，表示沒有單位，目前為 KDJ 黃金交叉的 `jThreshold`；`min` 可為負數）；`type` 為 `multiSelect` 時為複選參數，帶 `options`（每筆 `code` 與 `name`）、`default`（預設勾選的 `code` 陣列）與 `minSelected`（至少勾選幾個），請求中以 `code` 陣列送出。目前為法人籌碼型態的 `investors`、站上均線的 `maPeriods` 與守穩再漲的 `contexts`，但這個機制不綁任何策略——前端依 `type` 決定畫數字輸入還是勾選框，同樣不得以策略或參數 `code` 寫死。
+- **無靈敏度的型態**（目前為累積上漲、反彈、三個法人籌碼型態、兩個技術指標型態、站上均線、量多、均線糾結突破與守穩再漲）：`presets` 為**空陣列**，`params` 列出該型態的每一個可輸入參數；卡片上顯示的說明文字取自策略層級的 `description`。
 - **選用參數群組**：`params` 的項目可帶 `group`，指向 `paramGroups` 中同 `code` 的一筆。同一群組的參數是一組可整組開關的選用條件，`paramGroups[].default` 是開關的預設狀態，`name` 是開關要顯示的文字。不帶 `group` 的參數一律生效、不可關閉。目前只有反彈用到（`rise` 群組），但這個機制不綁任何策略——前端依 `paramGroups` 畫開關即可，同樣不得以策略 `code` 寫死。
 - **參數間的大小限制**：數字參數可帶 `lessThan`，值為同一策略另一個數字參數的 `code`，表示本參數必須**嚴格小於**該參數。目前只有 MACD 黃金交叉的 `fastPeriod`（`lessThan: "slowPeriod"`）用到，但這個機制不綁任何策略——前端依 `lessThan` 擋下違反的輸入，同樣不得以策略或參數 `code` 寫死。不帶 `lessThan` 的參數沒有這類限制。
 
@@ -828,8 +834,8 @@ Request：
 | 欄位 | 型別 | 必填 | 說明 |
 |---|---|---|---|
 | `strategies` | array | 是 | 至少一個；同一 `code` 不得重複出現 |
-| `strategies[].code` | string | 是 | `BOX_BREAKOUT` / `HIGHER_LOWS` / `RISING_SUPPORT` / `REBOUND` / `CUMULATIVE_RISE` / `INSTITUTIONAL_NET_RATIO` / `INSTITUTIONAL_CONSECUTIVE_BUY` / `INSTITUTIONAL_STRENGTH_RANK` / `MACD_GOLDEN_CROSS` / `KDJ_GOLDEN_CROSS` / `MA_BREAKOUT` / `MA_SQUEEZE_BREAKOUT` / `VOLUME_SURGE` / `SURGE_BASE_BREAKOUT` |
-| `strategies[].preset` | string | 視型態而定 | `STRICT` / `STANDARD` / `LOOSE`。**有靈敏度的三個型態必填；`CUMULATIVE_RISE`、`REBOUND`、三個法人籌碼型態、兩個技術指標型態、`MA_BREAKOUT`、`MA_SQUEEZE_BREAKOUT`、`VOLUME_SURGE` 與 `SURGE_BASE_BREAKOUT` 不得帶**（它們沒有靈敏度可選） |
+| `strategies[].code` | string | 是 | `BOX_BREAKOUT` / `HIGHER_LOWS` / `RISING_SUPPORT` / `REBOUND` / `CUMULATIVE_RISE` / `INSTITUTIONAL_NET_RATIO` / `INSTITUTIONAL_CONSECUTIVE_BUY` / `INSTITUTIONAL_STRENGTH_RANK` / `MACD_GOLDEN_CROSS` / `KDJ_GOLDEN_CROSS` / `MA_BREAKOUT` / `MA_SQUEEZE_BREAKOUT` / `VOLUME_SURGE` / `HOLD_THEN_RISE` |
+| `strategies[].preset` | string | 視型態而定 | `STRICT` / `STANDARD` / `LOOSE`。**有靈敏度的三個型態必填；`CUMULATIVE_RISE`、`REBOUND`、三個法人籌碼型態、兩個技術指標型態、`MA_BREAKOUT`、`MA_SQUEEZE_BREAKOUT`、`VOLUME_SURGE` 與 `HOLD_THEN_RISE` 不得帶**（它們沒有靈敏度可選） |
 | `strategies[].investors` | string[] | 否 | **只有三個法人籌碼型態接受本欄位**。`FOREIGN`／`TRUST`，至少一個、不得重複；省略時為 `["FOREIGN","TRUST"]` |
 | `strategies[].windowDays` | int | 否 | **只有 `INSTITUTIONAL_NET_RATIO` 與 `INSTITUTIONAL_STRENGTH_RANK` 接受本欄位**。窗口交易日數（含訊號日），整數，範圍 `1`～`20`；省略時為 `5` |
 | `strategies[].ratioPercent` | number | 否 | **只有 `INSTITUTIONAL_NET_RATIO` 接受本欄位**。佔比門檻，範圍 `0`～`100`，最多一位小數；省略時為 `10` |
@@ -842,7 +848,8 @@ Request：
 | `strategies[].squeezeDays` | int | 否 | **只有 `MA_SQUEEZE_BREAKOUT` 接受本欄位**。糾結窗口的交易日數（不含訊號日），整數，範圍 `1`～`60`；省略時為 `10` |
 | `strategies[].squeezePercent` | number | 否 | **只有 `MA_SQUEEZE_BREAKOUT` 接受本欄位**。每日三線差距 ÷ 三線平均的上限（不含），單位 %，範圍 `0.1`～`10`，最多一位小數；省略時為 `3` |
 | `strategies[].increasePercent` | number | 否 | **只有 `VOLUME_SURGE` 接受本欄位**。當日成交量較前 5 個交易日均量增加的最小幅度，單位 %，範圍 `0`～`1000`，最多一位小數；省略時為 `50` |
-| `strategies[].retracePercent` | number | 否 | **只有 `SURGE_BASE_BREAKOUT` 接受本欄位**。整理期回檔佔前段漲幅的上限（含），單位 %，範圍 `0`～`100`，最多一位小數；省略時為 `67` |
+| `strategies[].retracePercent` | number | 否 | **只有 `HOLD_THEN_RISE` 接受本欄位**。其後兩日收盤的回檔佔當日漲幅的上限（含），單位 %，範圍 `0`～`100`，最多一位小數；省略時為 `75` |
+| `strategies[].contexts` | string[] | 否 | **只有 `HOLD_THEN_RISE` 接受本欄位**。要算進來的前段走勢，`FLAT`／`DROP`／`OTHER` 的任意非空子集、不得重複；省略時視為三者全選 |
 | `strategies[].days` | int | 否 | **只有 `CUMULATIVE_RISE` 接受本欄位**，其餘型態帶了視為無效。回看窗口的交易日數，整數，範圍 `1`～`90`；省略時為 `20` |
 | `strategies[].confirmBars` | int | 否 | **只有 `RISING_SUPPORT` 接受本欄位**。支撐必須守住的交易日數，整數，只接受 `1` 或 `2`；省略時為 `2`。與靈敏度正交，不受 `preset` 影響 |
 | `strategies[].requireVolume` | boolean | 否 | **只有 `BOX_BREAKOUT` 接受本欄位**。是否套用量能條件；省略時為 `true`。為 `false` 時跳過量能判定，其餘條件與 `volumeMultiple` 以外的靈敏度參數皆不受影響（`LOOSE` 本就不驗證量能，送任一值結果相同） |
@@ -850,7 +857,7 @@ Request：
 | `strategies[].dropDays` | int | 否 | **只有 `REBOUND` 接受本欄位**。跌段回看的交易日數，整數，範圍 `1`～`90`；省略時為 `3` |
 | `strategies[].dropPercent` | number | 否 | **只有 `REBOUND` 接受本欄位**。跌幅門檻，範圍 `0`～`50`，最多一位小數；省略時為 `10` |
 | `strategies[].riseDays` | int | 否 | **只有 `REBOUND` 接受本欄位**，且 `requireRise` 為 `true` 時才可帶。反彈窗口的交易日數，整數，範圍 `1`～`90`；省略時為 `1` |
-| `strategies[].risePercent` | number | 否 | 幅度門檻，最多一位小數，**上限依型態而定**：箱型突破／底底高／上漲支撐 `0`～`20`，反彈／累積上漲／急漲整理突破 `0`～`50`（見「型態定義」的上限表）。對**有靈敏度的三個型態**是覆寫該靈敏度的漲幅欄位，省略即沿用靈敏度的值；對 `CUMULATIVE_RISE` 是窗口內的累積漲幅門檻，省略時為 `15`；對 `SURGE_BASE_BREAKOUT` 是前高較基準價的漲幅門檻，省略時為 `15`；對 `REBOUND` 是**自谷底起算的反彈幅度門檻**，省略時為 `5`，且 `requireRise` 為 `false` 時不得帶。**三個法人籌碼型態、兩個技術指標型態、`MA_BREAKOUT`、`MA_SQUEEZE_BREAKOUT` 與 `VOLUME_SURGE` 不接受本欄位** |
+| `strategies[].risePercent` | number | 否 | 幅度門檻，最多一位小數，**上限依型態而定**：箱型突破／底底高／上漲支撐 `0`～`20`，反彈／累積上漲／守穩再漲 `0`～`50`（見「型態定義」的上限表）。對**有靈敏度的三個型態**是覆寫該靈敏度的漲幅欄位，省略即沿用靈敏度的值；對 `CUMULATIVE_RISE` 是窗口內的累積漲幅門檻，省略時為 `15`；對 `HOLD_THEN_RISE` 是單日漲幅門檻，省略時為 `5`；對 `REBOUND` 是**自谷底起算的反彈幅度門檻**，省略時為 `5`，且 `requireRise` 為 `false` 時不得帶。**三個法人籌碼型態、兩個技術指標型態、`MA_BREAKOUT`、`MA_SQUEEZE_BREAKOUT` 與 `VOLUME_SURGE` 不接受本欄位** |
 | `stockIds` | string[] | 否 | 省略或空陣列 = 全部在市股票；上限 200 |
 | `commonStocksOnly` | boolean | 否 | **省略時視為 `true`**；只掃代號恰為 4 位數字且首字元非 `0` 的普通股。`stockIds` 有值時本欄位不生效 |
 | `startDate` | date | 否 | 預設為 `endDate` 往前一個日曆月 |
@@ -1138,29 +1145,26 @@ Response `200`：
       "pendingConfirm": []
     },
     {
-      "strategy": "SURGE_BASE_BREAKOUT",
-      "risePercent": 15,
-      "retracePercent": 67,
+      "strategy": "HOLD_THEN_RISE",
+      "risePercent": 5,
+      "retracePercent": 75,
+      "contexts": ["FLAT", "DROP", "OTHER"],
       "matchedCount": 1,
       "items": [
         {
-          "stockId": "7765",
-          "stockName": "中華資安",
-          "signalDate": "2026-11-25",
-          "buyDate": "2026-11-26",
+          "stockId": "6782",
+          "stockName": "視陽",
+          "signalDate": "2026-11-24",
+          "buyDate": "2026-11-25",
           "detail": {
-            "close": 311.00,
-            "priorHighDate": "2026-11-16",
-            "priorHighClose": 296.00,
-            "baseClose": 234.00,
-            "lowClose": 263.00,
-            "consolidationDays": 6,
-            "risePercent": 26.50,
-            "retracePercent": 53.23,
-            "ma5": 285.30,
-            "ma20": 258.75,
-            "ma60": 240.71,
-            "ma20FiveDaysAgo": 246.45
+            "barDate": "2026-11-19",
+            "barClose": 290.50,
+            "prevClose": 266.50,
+            "risePercent": 9.01,
+            "lowestHoldClose": 283.00,
+            "retracePercent": 31.25,
+            "close": 292.50,
+            "context": "DROP"
           }
         }
       ],
@@ -1171,7 +1175,7 @@ Response `200`：
 }
 ```
 
-- `results` 依 `strategies` 送入的順序回傳，一個策略一筆。每一筆原樣回報該策略**實際採用**的參數（省略時回實際採用的預設值）：有靈敏度的型態回 `preset`，其中**箱型突破另回 `requireVolume`**、**上漲支撐另回 `confirmBars`**（皆為實際採用值）——兩者都與靈敏度正交，必須與 `preset` 同時回報，呼叫端才說得出這次是用哪一段靈敏度、看不看量、等幾天確認；累積上漲回 `days`；反彈回 `requireRise`、`dropDays`、`dropPercent`，並在 `requireRise` 為 `true` 時另回 `riseDays` 與 `risePercent`；法人買賣超佔比回 `investors`、`windowDays`、`ratioPercent`；法人連續買超回 `investors`、`buyDays`；法人買超強度排名回 `investors`、`windowDays`、`topN`；MACD 黃金交叉回 `fastPeriod`、`slowPeriod` 與 `signalPeriod`（恆為 `9`，一併回報，呼叫端不必寫死）；KDJ 黃金交叉回 `jThreshold`；站上均線回 `maPeriods`（依 `MA5`→`MA20`→`MA60` 固定順序）；均線糾結突破回 `squeezeDays`、`squeezePercent`；急漲整理突破回 `risePercent`、`retracePercent`；量多回 `increasePercent`；三個法人籌碼型態另回 `dataThroughDate`。`preset` 與這些參數欄位不同時出現，**例外是箱型突破的 `requireVolume` 與上漲支撐的 `confirmBars`**：兩者都是靈敏度之外的選項，因此與 `preset` 並存。
+- `results` 依 `strategies` 送入的順序回傳，一個策略一筆。每一筆原樣回報該策略**實際採用**的參數（省略時回實際採用的預設值）：有靈敏度的型態回 `preset`，其中**箱型突破另回 `requireVolume`**、**上漲支撐另回 `confirmBars`**（皆為實際採用值）——兩者都與靈敏度正交，必須與 `preset` 同時回報，呼叫端才說得出這次是用哪一段靈敏度、看不看量、等幾天確認；累積上漲回 `days`；反彈回 `requireRise`、`dropDays`、`dropPercent`，並在 `requireRise` 為 `true` 時另回 `riseDays` 與 `risePercent`；法人買賣超佔比回 `investors`、`windowDays`、`ratioPercent`；法人連續買超回 `investors`、`buyDays`；法人買超強度排名回 `investors`、`windowDays`、`topN`；MACD 黃金交叉回 `fastPeriod`、`slowPeriod` 與 `signalPeriod`（恆為 `9`，一併回報，呼叫端不必寫死）；KDJ 黃金交叉回 `jThreshold`；站上均線回 `maPeriods`（依 `MA5`→`MA20`→`MA60` 固定順序）；均線糾結突破回 `squeezeDays`、`squeezePercent`；守穩再漲回 `risePercent`、`retracePercent`、`contexts`（依 `FLAT`→`DROP`→`OTHER` 固定順序）；量多回 `increasePercent`；三個法人籌碼型態另回 `dataThroughDate`。`preset` 與這些參數欄位不同時出現，**例外是箱型突破的 `requireVolume` 與上漲支撐的 `confirmBars`**：兩者都是靈敏度之外的選項，因此與 `preset` 並存。
 - `dataThroughDate`（僅法人籌碼型態）：`startDate` 前置區間起至 `endDate` 之間，`stock_institutional_trade` 有資料的**最晚交易日**；這段期間完全沒有法人資料時為 `null`。它說明的是法人資料涵蓋到哪一天，不是任何一檔的命中日。
 - `items` 依 `signalDate` 由新到舊排序；同日則依 `stockId` 升冪。
 - `signalDate` 為該檔在區間內**第一次**命中該型態的日期；同一檔在區間內多次命中只回報第一次（見「進場日（`buyDate`）」的收斂規則）。
@@ -1184,7 +1188,7 @@ Response `200`：
 - 底底高的 `detail.lows` 每筆有三個欄位：`tradeDate`、`ma5`（判定所依據的 5 日收盤均線值）、`low`（該日原始最低價，僅供對照，不參與判定）。`ma5` 與 `low` 皆為兩位小數。
 - 站上均線的 `detail` 為 `close`、`prevClose`、`matchedPeriods`，以及 `ma5`／`ma20`／`ma60`／`prevMa5`／`prevMa20`／`prevMa60`（未勾選的那一條為 `null`），價格與均線值皆兩位小數。
 - 均線糾結突破的 `detail` 為 `close`、`ma5`、`ma20`、`ma60`、`prevMa5`（價格與均線值皆兩位小數）、`squeezeStartDate`（糾結窗口第一天）、`maxSpreadPercent`（窗口內每日三線差距 ÷ 三線平均的最大值，兩位小數）。
-- 急漲整理突破的 `detail` 見該型態小節。其中 `risePercent`／`retracePercent` 是這一筆**實際算出**的值，與該筆 `results` 上回報的門檻同名不同層。
+- 守穩再漲的 `detail` 見該型態小節。其中 `risePercent`／`retracePercent` 是這一筆**實際算出**的值，與該筆 `results` 上回報的門檻同名不同層。
 - 量多的 `detail` 為 `volume`、`averageVolume`（訊號日當日的成交股數與其基準均量，後者四捨五入至整數股）、`increasePercent`（實際量增幅度，兩位小數），以及前一交易日的 `prevVolume`、`prevAverageVolume`、`prevIncreasePercent`。`detail.increasePercent` 是這一筆**實際算出**的幅度，與該筆 `results` 上回報的門檻 `increasePercent` 同名不同層——與反彈的 `dropPercent`／`risePercent` 是同一種安排。
 - MACD 黃金交叉的 `detail` 為 `dif`、`dea`、`osc`（訊號日當日）與 `prevOsc`（前一交易日）；KDJ 黃金交叉的 `detail` 為 `k`、`d`、`j`（訊號日當日）與 `prevK`、`prevD`、`prevJ`（前一交易日）。皆四位小數，與 `specs/backend/stock-indicator-statistics.md` 回應指標值的精度相同；判定一律使用未經四捨五入的原值。
 
@@ -1192,8 +1196,8 @@ Response `200`：
 - `strategies` 為空或缺漏 → `400`，`{"code":"NO_STRATEGY_SELECTED"}`
 - 未知的 `code` 或 `preset` → `400`，`{"code":"UNKNOWN_STRATEGY","unknown":["FOO"]}`
 - 有靈敏度的型態缺 `preset` → `400`，`{"code":"UNKNOWN_STRATEGY","unknown":["BOX_BREAKOUT"]}`
-- 對**沒有靈敏度的型態**（`CUMULATIVE_RISE`、`REBOUND`、三個法人籌碼型態、兩個技術指標型態、`MA_BREAKOUT`、`MA_SQUEEZE_BREAKOUT`、`VOLUME_SURGE`、`SURGE_BASE_BREAKOUT`）帶了 `preset` → `400`，`{"code":"PRESET_NOT_APPLICABLE","strategy":"REBOUND"}`
-- 對不接受的型態帶了 `investors`／`windowDays`／`ratioPercent`／`buyDays`／`topN`／`fastPeriod`／`slowPeriod`／`jThreshold`／`maPeriods`／`squeezeDays`／`squeezePercent`／`increasePercent`／`retracePercent`（見請求欄位表各欄的適用型態）→ `400`，`{"code":"PARAM_NOT_APPLICABLE","strategy":"BOX_BREAKOUT","param":"investors"}`
+- 對**沒有靈敏度的型態**（`CUMULATIVE_RISE`、`REBOUND`、三個法人籌碼型態、兩個技術指標型態、`MA_BREAKOUT`、`MA_SQUEEZE_BREAKOUT`、`VOLUME_SURGE`、`HOLD_THEN_RISE`）帶了 `preset` → `400`，`{"code":"PRESET_NOT_APPLICABLE","strategy":"REBOUND"}`
+- 對不接受的型態帶了 `investors`／`windowDays`／`ratioPercent`／`buyDays`／`topN`／`fastPeriod`／`slowPeriod`／`jThreshold`／`maPeriods`／`squeezeDays`／`squeezePercent`／`increasePercent`／`retracePercent`／`contexts`（見請求欄位表各欄的適用型態）→ `400`，`{"code":"PARAM_NOT_APPLICABLE","strategy":"BOX_BREAKOUT","param":"investors"}`
 - 對三個法人籌碼型態、兩個技術指標型態、`MA_BREAKOUT`、`MA_SQUEEZE_BREAKOUT` 或 `VOLUME_SURGE` 帶了 `risePercent` → `400`，`{"code":"PARAM_NOT_APPLICABLE","strategy":"INSTITUTIONAL_NET_RATIO","param":"risePercent"}`。這些型態不看漲幅，靜默忽略會讓使用者以為那個數字有生效。帶 `days` 沿用下方的 `DAYS_NOT_APPLICABLE`，帶反彈的參數沿用下方的 `PARAM_NOT_APPLICABLE`
 - `investors` 為空陣列、含 `FOREIGN`／`TRUST` 以外的值、或有重複 → `400`，`{"code":"INVALID_INVESTORS","strategy":"INSTITUTIONAL_CONSECUTIVE_BUY"}`
 - `windowDays` 非整數、小於 `1` 或大於 `20` → `400`，`{"code":"INVALID_WINDOW_DAYS","strategy":"INSTITUTIONAL_NET_RATIO"}`
@@ -1208,7 +1212,8 @@ Response `200`：
 - `increasePercent` 小於 `0`、大於 `1000`、或小數超過一位 → `400`，`{"code":"INVALID_INCREASE_PERCENT","strategy":"VOLUME_SURGE"}`
 - `squeezeDays` 非整數、小於 `1` 或大於 `60` → `400`，`{"code":"INVALID_SQUEEZE_DAYS","strategy":"MA_SQUEEZE_BREAKOUT"}`
 - `squeezePercent` 小於 `0.1`（含 `0`）、大於 `10`、或小數超過一位 → `400`，`{"code":"INVALID_SQUEEZE_PERCENT","strategy":"MA_SQUEEZE_BREAKOUT"}`
-- `retracePercent` 小於 `0`、大於 `100`、或小數超過一位 → `400`，`{"code":"INVALID_RETRACE_PERCENT","strategy":"SURGE_BASE_BREAKOUT"}`
+- `retracePercent` 小於 `0`、大於 `100`、或小數超過一位 → `400`，`{"code":"INVALID_RETRACE_PERCENT","strategy":"HOLD_THEN_RISE"}`
+- `contexts` 為空陣列、含 `FLAT`／`DROP`／`OTHER` 以外的值、或有重複 → `400`，`{"code":"INVALID_CONTEXTS","strategy":"HOLD_THEN_RISE"}`
 - 對 `CUMULATIVE_RISE` 以外的型態帶了 `days` → `400`，`{"code":"DAYS_NOT_APPLICABLE","strategy":"REBOUND"}`
 - **請求本體無法解析**（欄位型別不符、JSON 格式錯誤）→ `400`，`{"code":"INVALID_REQUEST_BODY"}`。這是所有端點共用的規則，不限本端點：型別錯誤的本體是呼叫端的錯，回 `500` 會把它讀成伺服器故障。布林欄位一律嚴格解析，`"false"`（字串）與 `0`（數字）**不得**被寬鬆轉成 `false`——靜默轉型會讓呼叫端以為自己關掉了某個條件。
 - `confirmBars` 非整數、或不是 `1` 也不是 `2` → `400`，`{"code":"INVALID_CONFIRM_BARS","strategy":"RISING_SUPPORT"}`
@@ -1224,11 +1229,11 @@ Response `200`：
 - `stockIds` 含 `stock` 主檔不存在的代號 → `400`，`{"code":"UNKNOWN_STOCK_ID","unknownIds":["9999"]}`
 - `stockIds` 超過 200 檔 → `400`，`{"code":"TOO_MANY_STOCKS"}`
 - `startDate` 晚於 `endDate` → `400`，`{"code":"INVALID_DATE_RANGE"}`
-- `risePercent` 小於 `0`、超過**該型態的上限**（箱型突破／底底高／上漲支撐 `20`，反彈／累積上漲／急漲整理突破 `50`）、或小數超過一位 → `400`，`{"code":"INVALID_RISE_PERCENT","strategy":"RISING_SUPPORT"}`。`strategy` 必須指出是哪一個策略的值不合法——每張卡片各有一個獨立輸入，不指名的話使用者無從得知該改哪一格
+- `risePercent` 小於 `0`、超過**該型態的上限**（箱型突破／底底高／上漲支撐 `20`，反彈／累積上漲／守穩再漲 `50`）、或小數超過一位 → `400`，`{"code":"INVALID_RISE_PERCENT","strategy":"RISING_SUPPORT"}`。`strategy` 必須指出是哪一個策略的值不合法——每張卡片各有一個獨立輸入，不指名的話使用者無從得知該改哪一格
 
 ### 處理流程
 
-解析並驗證請求 → 決定目標股票清單（指定清單；或全市場在市再依 `commonStocksOnly` 過濾）→ 對每個策略取判定參數（有靈敏度者取該靈敏度那一組、再以該策略的 `risePercent` 覆寫其漲幅門檻，箱型突破另取 `requireVolume` 或其預設值 `true`，上漲支撐另取 `confirmBars` 或其預設值 `2`；累積上漲取請求的 `days`／`risePercent` 或其預設值；反彈取請求的 `requireRise`／`dropDays`／`dropPercent`／`riseDays`／`risePercent` 或其預設值；MACD 黃金交叉取 `fastPeriod`／`slowPeriod` 或其預設值；KDJ 黃金交叉取 `jThreshold` 或其預設值；站上均線取 `maPeriods` 或其預設值；均線糾結突破取 `squeezeDays`／`squeezePercent` 或其預設值；急漲整理突破取 `risePercent`／`retracePercent` 或其預設值；量多取 `increasePercent` 或其預設值） → 對每檔股票讀取 `startDate` 前置區間起算至 `endDate` 的日線 → 逐日套用判定 → 收斂為每檔**區間內的第一次命中**（見「進場日（`buyDate`）」）→ 組裝回應。
+解析並驗證請求 → 決定目標股票清單（指定清單；或全市場在市再依 `commonStocksOnly` 過濾）→ 對每個策略取判定參數（有靈敏度者取該靈敏度那一組、再以該策略的 `risePercent` 覆寫其漲幅門檻，箱型突破另取 `requireVolume` 或其預設值 `true`，上漲支撐另取 `confirmBars` 或其預設值 `2`；累積上漲取請求的 `days`／`risePercent` 或其預設值；反彈取請求的 `requireRise`／`dropDays`／`dropPercent`／`riseDays`／`risePercent` 或其預設值；MACD 黃金交叉取 `fastPeriod`／`slowPeriod` 或其預設值；KDJ 黃金交叉取 `jThreshold` 或其預設值；站上均線取 `maPeriods` 或其預設值；均線糾結突破取 `squeezeDays`／`squeezePercent` 或其預設值；守穩再漲取 `risePercent`／`retracePercent`／`contexts` 或其預設值；量多取 `increasePercent` 或其預設值） → 對每檔股票讀取 `startDate` 前置區間起算至 `endDate` 的日線 → 逐日套用判定 → 收斂為每檔**區間內的第一次命中**（見「進場日（`buyDate`）」）→ 組裝回應。
 
 **行情讀取必須批次進行**，不得逐檔一次查詢：全市場掃描是 2200 檔，逐檔查詢即 2200 次往返。以單一查詢按 `(stock_id, trade_date)` 主鍵範圍取回目標區間的全部列，再在記憶體中依股票分組判定。
 
@@ -1558,20 +1563,20 @@ KDJ 黃金交叉：
 - [x] 與箱型突破的分工可驗證：構造一段三線糾結、但前 20 日最高最低價差 ÷ 中值 ≥ 8% 的盤整後突破 → 本型態命中、箱型突破 `STANDARD` 不命中
 - [x] 本型態的名稱、說明文字與回應欄位名皆無「建議」「推薦」「進場」等暗示買賣操作的措辭
 
-### 急漲整理突破（`SURGE_BASE_BREAKOUT`）
-- [x] `GET /api/strategies` 回傳十四個策略，既有十三個之後為 `SURGE_BASE_BREAKOUT`，`name`／`description`／`presets`／`params` 與本 spec 的 JSON 範例完全一致；既有十三個條目完全未變
-- [x] `7765` 以預設參數掃描 `2026-11-25` 當日 → 命中，`signalDate` `2026-11-25`、`buyDate` `2026-11-26`，`detail` 的 `priorHighDate` `2026-11-16`、`priorHighClose` `296.00`、`baseClose` `234.00`、`lowClose` `263.00`、`consolidationDays` `6`、`risePercent` `26.50`、`retracePercent` `53.23`；`retracePercent: 50` 時該日不命中
+### 守穩再漲（`HOLD_THEN_RISE`）
+- [x] `GET /api/strategies` 回傳十四個策略，既有十三個之後為 `HOLD_THEN_RISE`，`name`／`description`／`presets`／`params` 與本 spec 的 JSON 範例完全一致；既有十三個條目完全未變；送 `SURGE_BASE_BREAKOUT` → `400 UNKNOWN_STRATEGY`
+- [x] 預設參數掃描 `2026-11-23`～`2026-12-04`：`6782` 的 `barDate` `2026-11-19`、`barClose` `290.50`、`prevClose` `266.50`、`context` `DROP`、`signalDate` `2026-11-24`、`buyDate` `2026-11-25`；`7765` 的 `barDate` `2026-11-25`、`barClose` `311.00`、`prevClose` `283.00`、`context` `OTHER`、`signalDate` `2026-12-01`、`buyDate` `2026-12-02`
 - [x] 全市場掃描的命中（`signalDate`、`buyDate`、`detail` 每一欄）、`insufficientData`、`pendingConfirm` 與由 `stock_daily_price` 獨立重算的結果逐檔相同
-- [x] 整理天數 `3` 與 `14` 命中，`2` 與 `15` 不命中；前高同價兩天時取較晚的一天
-- [x] D 收盤恰等於前高收盤 → 不命中；漲幅恰等於 `risePercent` → 命中；回檔恰等於 `retracePercent` → 命中
-- [x] `MA5 > MA20 > MA60` 或 MA20 高於 5 個交易日前任一不成立 → 不命中
-- [x] 含 D 恰有 60 個交易日時判定，59 個時列入 `insufficientData`；訊號落在最新一筆日線時列入 `pendingConfirm`
-- [x] 基準價為 `0` 的列不造成錯誤、該日不命中
-- [x] `risePercent` 為 `-1`、`50.1`、`15.25` → `400 INVALID_RISE_PERCENT`；`retracePercent` 為 `-1`、`100.1`、`66.67` → `400 INVALID_RETRACE_PERCENT`，`strategy` 皆為 `SURGE_BASE_BREAKOUT`；`0`、`50` 與 `0`、`100` 為合法請求
-- [x] 其餘十三個型態帶 `retracePercent` → `400 PARAM_NOT_APPLICABLE`；本型態帶 `preset` → `PRESET_NOT_APPLICABLE`、帶 `days` → `DAYS_NOT_APPLICABLE`、帶其餘型態專屬欄位 → `PARAM_NOT_APPLICABLE`
-- [x] 省略兩個參數與明確送 `15`、`67` 的結果相同；回應該筆帶 `risePercent`、`retracePercent` 且不含 `preset`
-- [x] 既有十三個型態（含上漲支撐）的全市場掃描結果與加入本型態前完全相同
-- [x] 不新增資料表或欄位；行情查詢次數不因本型態增加
+- [x] 漲幅恰等於 `risePercent`、B+1 或 B+2 收盤恰等於下限 → 命中；各差 `0.01` 元 → 不命中；`risePercent: 0` 時收盤持平不命中
+- [x] U 在 B+3 與 B+7 命中、只在 B+8 才創新高不命中；U 收盤恰等於三日最高收盤 → 不命中；U 之前收盤跌破下限 → 不命中
+- [x] B 早於 `startDate` 7 個交易日、U 為 `startDate` 當日 → 命中；U 晚於 `endDate` → 不命中，也不列入 `pendingConfirm`；U 早於 `startDate` 時不因其後再創新高而命中
+- [x] 10 日高低差恰 `8%` 為 `FLAT`，且優先於同時成立的 `DROP`；較 20 日最高收盤低恰 `7%` 為 `DROP`；兩者皆不成立為 `OTHER`；前段走勢不在 `contexts` 內 → 不命中
+- [x] 兩個 B 在同一個 U 成立 → 回報較晚的 B；較晚的 B 被 `contexts` 排除時回報較早的 B
+- [x] B 之前恰有 20 個交易日時判定，19 個且沒有其他可判定的 U 時列入 `insufficientData`；U 落在最新一筆日線時列入 `pendingConfirm`；收盤為 `0` 的列不造成錯誤
+- [x] `risePercent` 為 `-1`、`50.1`、`5.25` → `INVALID_RISE_PERCENT`；`retracePercent` 為 `-1`、`100.1`、`66.67` → `INVALID_RETRACE_PERCENT`；`contexts` 為空陣列、含未知值或重複 → `INVALID_CONTEXTS`；`strategy` 皆為 `HOLD_THEN_RISE`；`0`、`50` 與 `0`、`100` 為合法請求
+- [x] 其餘十三個型態帶 `retracePercent` 或 `contexts` → `400 PARAM_NOT_APPLICABLE`；本型態帶 `preset` → `PRESET_NOT_APPLICABLE`、帶 `days` → `DAYS_NOT_APPLICABLE`、帶其餘型態專屬欄位 → `PARAM_NOT_APPLICABLE`
+- [x] 省略三個參數時回應該筆帶 `risePercent: 5`、`retracePercent: 75`、`contexts: ["FLAT","DROP","OTHER"]` 且不含 `preset`；`contexts` 不論送入順序，一律依 `FLAT`→`DROP`→`OTHER` 回報
+- [x] 既有十三個型態（含上漲支撐）的全市場掃描結果與改動前完全相同；不新增資料表或欄位
 
 ### 驗證與錯誤
 - [x] 六種錯誤各自回傳指定的 `code`：`NO_STRATEGY_SELECTED`／`UNKNOWN_STRATEGY`／`DUPLICATE_STRATEGY`／`UNKNOWN_STOCK_ID`／`TOO_MANY_STOCKS`／`INVALID_DATE_RANGE`
@@ -2123,4 +2128,16 @@ Implements the remaining 27 unchecked Acceptance Criteria: a per-strategy `riseP
 - **邊界**：暫建 25 檔 `is_active = 0` 測試股（`ZSB00`～`ZSB24`），25 例全部符合預期；驗證後刪除，`stock` 與 `stock_daily_price` 筆數回到驗證前。`pendingConfirm` 只以構造資料驗證，真實資料的 7 組區間沒有出現。
 - **驗證與錯誤**：驗收所列的錯誤碼與合法邊界值全部符合。
 - **既有十三個型態**：改動前後的 jar 對三組全市場區間（含 `STRICT`／`LOOSE`）的回應位元組相同，改動後的請求同時帶本型態；既有十三個目錄條目相同。
+- 未寫、未跑任何測試。由 worker 直接實作，未另派子代理。
+
+### Increment 19 — 2026-12-30
+第十四個型態由急漲整理突破（`SURGE_BASE_BREAKOUT`，移除）換成守穩再漲（`HOLD_THEN_RISE`），13 項驗收全數勾選。
+
+- **實作**：`HoldThenRiseDetector`（`@Order(14)`）、`HoldThenRiseDetailDto`、`InvalidContextsException`；請求與回應 DTO 加入 `contexts`，驗證沿用既有 `validateMultiSelect`。其他偵測器未改。
+- **指定案例**：`6782` 與 `7765` 掃描 `2026-11-23`～`2026-12-04` 皆命中，日期、收盤與前段走勢等於驗收值。該區間共 441 檔：下跌 428、平盤 9、其他 4。
+- **獨立重算**：Python 以整數與分數運算由 `stock_daily_price` 重算 1098 檔，11 組區間與參數的命中、`detail` 全欄位、`insufficientData`、`pendingConfirm` 皆與 API 相同，其中 5 組有真實的 `pendingConfirm`。
+- **與試算腳本逐日比對**：229,131 個 B 中 41 個不同，全部是恰等於 8%、7%、5% 或回檔下限的列，試算腳本因浮點誤差判為不成立。
+- **邊界**：暫建 45 檔 `is_active = 0` 測試股（`ZSB00`～`ZSB44`），45 例全部符合預期；驗證後刪除，`stock` 與 `stock_daily_price` 筆數回到驗證前。
+- **驗證與錯誤**：65 個請求的狀態碼與錯誤碼全部符合。
+- **既有十三個型態**：改動前後的 jar 對三組全市場區間（含 `STRICT`／`LOOSE`）的回應相同；既有十三個目錄條目相同。
 - 未寫、未跑任何測試。由 worker 直接實作，未另派子代理。

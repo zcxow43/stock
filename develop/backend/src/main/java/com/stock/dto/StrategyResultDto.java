@@ -27,8 +27,8 @@ import java.util.List;
  * <p>VOLUME_SURGE echoes `increasePercent` (the threshold actually used) and no `preset` — see
  * specs/backend/strategy-scan.md, "量多".
  *
- * <p>SURGE_BASE_BREAKOUT echoes `risePercent`/`retracePercent` and no `preset` — see
- * specs/backend/strategy-scan.md, "急漲整理突破".
+ * <p>HOLD_THEN_RISE echoes `risePercent`/`retracePercent`/`contexts` and no `preset` — see
+ * specs/backend/strategy-scan.md, "守穩再漲".
  *
  * <p>MA_SQUEEZE_BREAKOUT echoes `squeezeDays`/`squeezePercent` (the values actually used) and no
  * `preset` — see specs/backend/strategy-scan.md, "均線糾結突破".
@@ -65,6 +65,7 @@ public class StrategyResultDto {
     private Integer squeezeDays;
     private BigDecimal squeezePercent;
     private BigDecimal retracePercent;
+    private List<String> contexts;
     private LocalDate dataThroughDate;
     private int matchedCount;
     private List<StrategyHitDto> items;
@@ -245,6 +246,14 @@ public class StrategyResultDto {
 
     public void setRetracePercent(BigDecimal retracePercent) {
         this.retracePercent = retracePercent;
+    }
+
+    public List<String> getContexts() {
+        return contexts;
+    }
+
+    public void setContexts(List<String> contexts) {
+        this.contexts = contexts;
     }
 
     public Integer getSqueezeDays() {
