@@ -5,16 +5,15 @@ import java.time.LocalDate;
 
 /**
  * One stock's backtest outcome within POST /api/strategies/backtest's `items` response array. All
- * fields but `stockId`/`buyDate` are null when the stock could not be backtested — see
+ * fields but `stockId`/`buyDate` are null when the stock could not be bought — see
  * specs/backend/strategy-backtest.md, "無法回測的標的". The stock still appears in `items` in that
  * case; it is simply excluded from the response-level totals. `buyDate` is returned verbatim from
  * the request, or is the day `buyOnOrAfter` resolved to (null when there is none); the response never carries a `signalDate` field (specs/backend/strategy-backtest.md,
  * "買進日由請求指定，本端點不推算").
  *
- * <p>`buyPrice` and `sellDate` are always both present or both null: an item that could be bought
- * always gets a sell — when no later trading day exists it is sold at the buy day's own open, so
- * `sellDate` equals `buyDate` and `sellPrice` equals `buyPrice` (specs/backend/strategy-backtest.md,
- * "窗口為空時的退路"). The fee/tax/cost/profit/returnPercent fields follow the same all-or-nothing rule.
+ * <p>`sellDate` is always later than `buyDate`. An item that was bought but has no later trading day
+ * to sell on keeps `buyPrice`/`buyFee`/`cost`, has null `sellDate`/`sellPrice`/`sellFee`/`sellTax`/
+ * `returnPercent`/`profit`, and is excluded from the totals too ("窗口為空時沒有賣出日").
  */
 public class BacktestResultItemDto {
 

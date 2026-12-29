@@ -469,18 +469,17 @@ export interface BacktestResultItem {
    * (specs/backend/strategy-backtest.md「無法回測的標的」). The item stays in `items`
    * and must still render, just with dashes. */
   buyPrice: number | null
-  /** `null` exactly when `buyPrice` is `null`; never later than the request's `endDate`. When
-   * the buy date is the stock's last trading day on or before `endDate` there is no later day
-   * to sell on, and the backend sells at the buy day's own open:
-   * `sellDate === buyDate`, `sellPrice === buyPrice`, a small negative return that is fees and
-   * tax only (同一份 spec「窗口為空時的退路」). The frontend renders that like any other item. */
+  /** Always later than `buyDate`, never later than the request's `endDate`. `null` when
+   * `buyPrice` is `null`, and also when the stock was bought but has no later trading day to
+   * sell on: then `buyPrice`/`buyFee`/`cost` are set, every sell-side field is `null`, and the
+   * item is in no total (同一份 spec「窗口為空時沒有賣出日」). */
   sellDate: string | null
   sellPrice: number | null
   /** `profit ÷ cost × 100`, already net of trading cost — the frontend never derives this
    * from `buyPrice`/`sellPrice` itself (specs/backend/strategy-backtest.md「交易成本」). */
   returnPercent: number | null
-  /** Net of buy/sell brokerage fee and sell-side securities transaction tax — `null` only
-   * when unbacktestable. The frontend renders this value as-is; it must never recompute a
+  /** Net of buy/sell brokerage fee and sell-side securities transaction tax — `null` exactly
+   * when `sellDate` is `null`. The frontend renders this value as-is; it must never recompute a
    * gross `(sellPrice − buyPrice) × lotSize` figure itself. */
   profit: number | null
   /** Buy-side brokerage fee (元); present whenever `buyPrice` is non-null. */
@@ -492,7 +491,7 @@ export interface BacktestResultItem {
   /** `buyPrice × lotSize + buyFee` (元) — the frontend sums THIS field for 總成本／父列合計,
    * never `buyPrice × lotSize` on its own (specs/frontend/strategy.md「總成本以回應各筆的
    * cost 加總，前端未寫死 1000，也未自行計算手續費」). Present whenever `buyPrice` is
-   * non-null, `null` otherwise. */
+   * non-null, so an item without a `sellDate` can have one: check `sellDate` before summing. */
   cost: number | null
 }
 

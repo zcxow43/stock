@@ -84,7 +84,7 @@ public class StrategyBacktestService {
         // is omitted or later than today (specs/backend/strategy-backtest.md, "賣出窗口的迄日").
         // Every price row read below is bounded to <= asOfDate, and that one bound is the whole
         // rule: no sell pick can be later than it, a buy day that is the stock's last row on or
-        // before it has an empty window (the fallback), and a buy day after it has no row at all
+        // before it has an empty window (bought, no sell day), and a buy day after it has no row at all
         // (unbacktestable, like any other item with no buy-day row).
         LocalDate today = LocalDate.now(TAIPEI);
         LocalDate endDate = request.getEndDate();
@@ -129,9 +129,8 @@ public class StrategyBacktestService {
             BigDecimal buyPrice = findBuyPrice(rows, buyDate);
             resultItem.setBuyPrice(buyPrice);
 
-            // A null buyPrice (no buy day resolved, no row that day, a 0 open, or a
-            // buy day after asOfDate) is the only
-            // way an item ends up unbacktestable: every item that could be bought gets a full result.
+            // A null buyPrice: no buy day resolved, no row that day, a 0 open, or a buy day after
+            // asOfDate.
             if (buyPrice != null) {
                 BigDecimal buyFee = TradingCostCalculator.fee(buyPrice, LOT_SIZE);
                 BigDecimal cost = TradingCostCalculator.cost(buyPrice, LOT_SIZE, buyFee);
@@ -139,27 +138,25 @@ public class StrategyBacktestService {
                 resultItem.setCost(cost);
 
                 SellPick pick = findSellPick(rows, buyDate);
-                if (pick == null) {
-                    // Empty sell window (the buy day is the stock's last traded day on or before
-                    // asOfDate): sell at that day's open, which is the buy day itself — sellDate == buyDate,
-                    // sellPrice == buyPrice. A fallback for an empty window only, never a floor
-                    // under a real pick (specs/backend/strategy-backtest.md, "窗口為空時的退路").
-                    pick = new SellPick(buyDate, buyPrice);
-                }
-                BigDecimal sellFee = TradingCostCalculator.fee(pick.openPrice, LOT_SIZE);
-                BigDecimal sellTax = TradingCostCalculator.tax(pick.openPrice, LOT_SIZE);
-                BigDecimal profit = TradingCostCalculator.profit(pick.openPrice, LOT_SIZE, sellFee, sellTax, cost);
-                BigDecimal returnPercent = TradingCostCalculator.returnPercent(profit, cost);
-                resultItem.setSellDate(pick.tradeDate);
-                resultItem.setSellPrice(pick.openPrice);
-                resultItem.setSellFee(sellFee);
-                resultItem.setSellTax(sellTax);
-                resultItem.setReturnPercent(returnPercent);
-                resultItem.setProfit(profit);
+                // Null when the sell window is empty: the item keeps its buy side only and stays out
+                // of the totals. Never sold on the buy day itself
+                // (specs/backend/strategy-backtest.md, "窗口為空時沒有賣出日").
+                if (pick != null) {
+                    BigDecimal sellFee = TradingCostCalculator.fee(pick.openPrice, LOT_SIZE);
+                    BigDecimal sellTax = TradingCostCalculator.tax(pick.openPrice, LOT_SIZE);
+                    BigDecimal profit = TradingCostCalculator.profit(pick.openPrice, LOT_SIZE, sellFee, sellTax, cost);
+                    BigDecimal returnPercent = TradingCostCalculator.returnPercent(profit, cost);
+                    resultItem.setSellDate(pick.tradeDate);
+                    resultItem.setSellPrice(pick.openPrice);
+                    resultItem.setSellFee(sellFee);
+                    resultItem.setSellTax(sellTax);
+                    resultItem.setReturnPercent(returnPercent);
+                    resultItem.setProfit(profit);
 
-                totalCost = totalCost.add(cost);
-                totalProfit = totalProfit.add(profit);
-                backtestedCount++;
+                    totalCost = totalCost.add(cost);
+                    totalProfit = totalProfit.add(profit);
+                    backtestedCount++;
+                }
             }
             resultItems.add(resultItem);
         }
@@ -350,8 +347,7 @@ public class StrategyBacktestService {
      * the batched query), and the earliest trade date it occurs on. `rows` is ascending by
      * trade_date, so only updating on a strictly-greater open keeps the first (earliest) occurrence
      * of a tied maximum — specs/backend/strategy-backtest.md, "同值取最早". Returns null when no
-     * trading day with a real (positive) open exists after buyDate — the empty window the caller
-     * resolves with "窗口為空時的退路".
+     * trading day with a real (positive) open exists after buyDate ("窗口為空時沒有賣出日").
      */
     private SellPick findSellPick(List<StockDailyPrice> rows, LocalDate buyDate) {
         BigDecimal maxOpen = null;
