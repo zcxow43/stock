@@ -1763,11 +1763,12 @@
   color: #f09a94;
 }
 
-/* 未來報酬行 — same background as an expanded child row; not clickable, so no pointer and no hover
-   colour. Value colours are the shared .sl-up/.sl-down/.sl-neutral/.sl-muted ones. */
+/* 未來報酬行 — same background as an expanded child row, also on hover. A click toggles the
+   stock's checkbox, which sits on this row, so it gets the pointer. Value colours are the shared
+   .sl-up/.sl-down/.sl-neutral/.sl-muted ones. */
 .sl-table tbody tr.st-future-row td {
   background: #131c27;
-  cursor: default;
+  cursor: pointer;
 }
 .st-future-row .st-future-label {
   color: #93a4b8;

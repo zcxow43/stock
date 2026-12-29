@@ -3328,6 +3328,22 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
                   }
                 : undefined
 
+              // The 檔's own checkbox: on its row, or on its 未來報酬 row while that is on screen.
+              const stockCheckbox = hasChildren ? (
+                <RowCheckbox
+                  checked={parentChecked}
+                  indeterminate={parentIndeterminate}
+                  onChange={(next) => toggleParentChecked(row.stockId, groups, next)}
+                  ariaLabel={`納入 ${row.stockId} 全部計算`}
+                />
+              ) : (
+                <RowCheckbox
+                  checked={parentChecked}
+                  onChange={() => toggleItemChecked(row.stockId, groups[0].buyDate)}
+                  ariaLabel={`納入 ${row.stockId} 計算`}
+                />
+              )
+
               const parentRow = (
                 <tr
                   key={row.stockId}
@@ -3355,20 +3371,7 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
                   </td>
                   {backtestResult ? (
                     <td className="st-checkbox-col">
-                      {hasChildren ? (
-                        <RowCheckbox
-                          checked={parentChecked}
-                          indeterminate={parentIndeterminate}
-                          onChange={(next) => toggleParentChecked(row.stockId, groups, next)}
-                          ariaLabel={`納入 ${row.stockId} 全部計算`}
-                        />
-                      ) : (
-                        <RowCheckbox
-                          checked={parentChecked}
-                          onChange={() => toggleItemChecked(row.stockId, groups[0].buyDate)}
-                          ariaLabel={`納入 ${row.stockId} 計算`}
-                        />
-                      )}
+                      {futureByStockId ? null : stockCheckbox}
                     </td>
                   ) : null}
                   <td>
@@ -3383,14 +3386,14 @@ export default function StrategyTab({ commonStocksOnly = true }: StrategyTabProp
                 </tr>
               )
 
-              // 未來報酬行 — one per 檔, always last under it whether collapsed or expanded. It stands
-              // for no 筆, so it has no controls and a click on it does nothing.
+              // 未來報酬行 — one per 檔, always last under it whether collapsed or expanded. It
+              // holds the 檔's checkbox, and like any row a click on it toggles that checkbox.
               const futureItem = futureByStockId?.get(row.stockId) ?? null
               const futureRows = futureByStockId
                 ? [
-                    <tr key={`${row.stockId}::future`} className="st-future-row">
+                    <tr key={`${row.stockId}::future`} className="st-future-row" onClick={handleParentRowClick}>
                       <td className="st-expand-col"></td>
-                      <td className="st-checkbox-col"></td>
+                      <td className="st-checkbox-col">{stockCheckbox}</td>
                       <td className="st-future-label">未來報酬</td>
                       <td></td>
                       {renderPositionCells(futureItem?.buyDate ?? null, futureItem)}
